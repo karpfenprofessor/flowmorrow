@@ -509,15 +509,40 @@ class WeatherStorageTests(unittest.TestCase):
         self.assertEqual(self.db.query("SELECT * FROM observations"), [])
         self.assertEqual(self.db.enabled_ids(), [])
 
-    def test_map_has_distinct_colours_for_both_station_types_and_selections(self):
+    def test_map_uses_blue_and_green_for_selection_and_small_grey_circles_otherwise(self):
         self.db.save_stations([weather_station(1), weather_station(2)], kinds=["weather"])
         figure = station_map(self.db.stations(), ["1", "geosphere:1"])
-        self.assertEqual({trace.name: trace.marker.color for trace in figure.data}, {
-            "Water · selected": "#2563eb", "Water · excluded": "#9ca3af",
-            "Weather · selected": "#eab308", "Weather · excluded": "#dc2626",
+        self.assertEqual({trace.name: (trace.marker.color, trace.marker.symbol, trace.marker.size)
+                          for trace in figure.data}, {
+            "Water · selected": ("#0072B2", "circle", 14),
+            "Water · not selected": ("#9ca3af", "circle", 8),
+            "Weather · selected": ("#15803D", "circle", 14),
+            "Weather · not selected": ("#9ca3af", "circle", 8),
         })
         self.assertEqual({sid for trace in figure.data for sid in trace.customdata},
                          {"1", "2", "geosphere:1", "geosphere:2"})
+        self.assertEqual(sum(len(trace.lat) for trace in figure.data), 4)
+        # Draw selected stations last so they stay visible at shared locations.
+        self.assertEqual([trace.name for trace in figure.data[-2:]],
+                         ["Water · selected", "Weather · selected"])
+        for trace in figure.data:
+            self.assertTrue(all(f"Selection: {trace.name.split(' · ')[1]}" in text
+                                for text in trace.text))
+
+    def test_changing_selection_updates_colour_and_size_but_preserves_map_view(self):
+        self.db.save_stations([weather_station(1)], kinds=["weather"])
+        before = station_map(self.db.stations(), [])
+        after = station_map(self.db.stations(), ["1", "geosphere:1"])
+        markers = lambda figure: {sid: (trace.marker.color, trace.marker.size)
+                                  for trace in figure.data for sid in trace.customdata}
+        self.assertEqual(markers(before), {
+            "1": ("#9ca3af", 8), "2": ("#9ca3af", 8), "geosphere:1": ("#9ca3af", 8),
+        })
+        self.assertEqual(markers(after), {
+            "1": ("#0072B2", 14), "2": ("#9ca3af", 8), "geosphere:1": ("#15803D", 14),
+        })
+        self.assertEqual(before.layout.map, after.layout.map)
+        self.assertEqual(before.layout.uirevision, after.layout.uirevision)
 
     def test_combined_and_component_histories_cannot_both_be_selected(self):
         self.db.save_stations([weather_station(2, group_id=1)], kinds=["weather"])

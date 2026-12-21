@@ -8,7 +8,7 @@ from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_upda
 
 from flowmorrow import __version__
 from flowmorrow.app.history import duration, history_view
-from flowmorrow.app.views import PARAMETERS, chart, station_map
+from flowmorrow.app.views import COLORS, PARAMETERS, UNSELECTED_COLOR, chart, station_map
 from flowmorrow.formatting import measurement_label
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
@@ -167,15 +167,30 @@ def create_app(database=None, sync_manager=None) -> Dash:
                     ], className="panel station-panel"),
                     html.Section([
                         html.H2("Station map"),
-                        html.P("Water: blue when checked, grey when unchecked. "
-                                "Weather: yellow when checked, red when unchecked. "
-                               "Colours do not indicate station health or data availability. "
-                                "Larger markers: weather stations. Change selections in the tables above.",
-                               className="muted"),
+                        html.P("Selected water stations are blue; selected weather stations are green. "
+                                "Stations not selected are smaller grey circles. "
+                                "Colours do not indicate station health or data availability. "
+                                "Change selections in the tables above.",
+                                className="muted"),
+                        html.Ul([
+                            html.Li([
+                                html.Span("●", className="station-map-symbol",
+                                          style={"color": color,
+                                                 "fontSize": "22px" if selected else "13px"},
+                                          **{"aria-hidden": "true"}),
+                                label,
+                            ])
+                            for label, color, selected in (
+                                ("Water · selected", COLORS["water"], True),
+                                ("Weather · selected", COLORS["weather"], True),
+                                ("Not selected · either type", UNSELECTED_COLOR, False),
+                            )
+                        ], className="station-map-legend", **{"aria-label": "Station map legend"}),
                         dcc.Graph(id="station-map", figure=station_map([], [])),
                         html.P("Station data: eHYD / BMLUK; GeoSphere Austria (CC BY 4.0). Catchment: NGP 2021, "
                                "BMLUK / Umweltbundesamt (CC BY 4.0). "
-                               "Map: © OpenStreetMap contributors.",
+                               "Map data: © OpenStreetMap contributors, SRTM. "
+                               "Map style: © OpenTopoMap (CC-BY-SA 3.0).",
                                className="muted attribution"),
                     ], className="panel"),
                     html.Section([

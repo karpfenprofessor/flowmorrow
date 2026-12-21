@@ -38,8 +38,9 @@ every station; downloaded coverage and completeness are shown separately.
   Unchecking a station keeps its downloaded data.
 - Only officially active, catalogue-available stations are stored. Stations confirmed
   closed or unavailable are removed with their dependent database records.
-- Both station tables appear on the map: water is blue when checked and grey otherwise;
-  weather is yellow when checked and red otherwise.
+- Both station tables appear on an OpenTopoMap background. Selected water stations
+  are larger blue circles; selected weather stations are larger green circles.
+  Stations not selected are smaller grey circles, regardless of type.
 - Existing installations automatically discover the expanded catalogue once, without
   resetting saved water-station selections. New weather stations start unchecked.
 - GeoSphere combined histories and their component records are labelled separately.
@@ -86,7 +87,7 @@ Stations shared by both rivers use the same stored measurements.
   Gail `901870010`, Isel `900540001`.
   [Catchment service and metadata](https://geoportal.inspire.gv.at/metadatensuche/inspire/api/records/877186da-a47c-41ab-9739-49c3ae462813).
 - Attribution: eHYD / BMLUK; catchments BMLUK / Umweltbundesamt, CC BY 4.0;
-  map tiles © OpenStreetMap contributors.
+  map data © OpenStreetMap contributors, SRTM; map style © OpenTopoMap (CC-BY-SA 3.0).
 
 ## Tests
 

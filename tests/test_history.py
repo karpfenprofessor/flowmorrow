@@ -415,7 +415,8 @@ class StorageSyncTests(unittest.TestCase):
         figure = station_map(self.db.stations(), ["1", "2"])
         self.assertEqual(len(figure.data), 1)
         self.assertEqual(figure.data[0].name, "Water · selected")
-        self.assertEqual(figure.data[0].marker.color, "#2563eb")
+        self.assertEqual(figure.data[0].marker.color, "#0072B2")
+        self.assertEqual(figure.data[0].marker.symbol, "circle")
         self.assertEqual(figure.layout.clickmode, "none")
 
     def test_sync_preserves_unrelated_csv_files(self):
@@ -447,12 +448,14 @@ class StorageSyncTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.assertEqual(self.db.enabled_ids(), ["1"])
 
-    def test_excluded_water_stations_are_grey_even_when_officially_active(self):
+    def test_unselected_water_stations_are_small_grey_circles_even_when_officially_active(self):
         self.manager.apply_selection([])
         figure = station_map(self.db.stations(), [])
         self.assertEqual(len(figure.data), 1)
-        self.assertEqual(figure.data[0].name, "Water · excluded")
+        self.assertEqual(figure.data[0].name, "Water · not selected")
         self.assertEqual(figure.data[0].marker.color, "#9ca3af")
+        self.assertEqual(figure.data[0].marker.symbol, "circle")
+        self.assertEqual(figure.data[0].marker.size, 8)
         self.assertEqual(len(figure.data[0].lat), 2)
 
 
