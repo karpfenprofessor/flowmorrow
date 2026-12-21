@@ -63,8 +63,14 @@ latest stored non-missing discharge date**, not today. Before the first import
 the range is empty. The **Latest 365 days** button restores this range.
 
 Discovery and sync run in a background thread. You can continue viewing existing data.
-Overlapping discovery, sync and destructive actions are prevented. Progress, the last 20
-run summaries, and the latest run's per-station/series results are displayed.
+Overlapping discovery, sync and destructive actions are prevented. The **Sync log**
+shows current progress. **Sync history** is collapsed by default, with the latest
+result visible in its header. Expand it to see the last 20 runs, then expand a run
+for station/measurement results, UTC timing, parsed/new/revised row counts and
+errors. Optional technical details include source URLs, archive filenames and
+checksums; older archive files may no longer exist. Catalogue checks are listed
+separately from downloads, and unavailable values appear as “—”. Polling preserves
+expanded/collapsed state; page reload starts collapsed again.
 Run and item history remains until **Clear data** or catchment reload is used.
 
 ### Excluding stations and clearing data
@@ -141,6 +147,17 @@ uv sync --extra test
 $env:FLOWMORROW_BROWSER_TESTS = "1"
 uv run --locked --extra test python -m unittest discover -s tests -p test_browser.py -v
 ```
+
+For an isolated **Sync history** UI review with offline mock data (successful,
+partial, failed and interrupted runs), run:
+
+```powershell
+uv run --locked python tests/preview_sync_history.py
+```
+
+Open <http://127.0.0.1:8051>. This uses a temporary database, not your saved data.
+The history browser regression can be run with `FLOWMORROW_BROWSER_TESTS=1` and
+`-p test_sync_history_browser.py` using the browser test command above.
 
 Opt-in live integration test downloads the complete catchment into an isolated
 temporary database, never the application's data directory:

@@ -6,6 +6,7 @@ from uuid import uuid4
 from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_update, set_props
 
 from flowmorrow import __version__
+from flowmorrow.app.history import history_view
 from flowmorrow.app.views import PARAMETERS, chart, station_map
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
@@ -168,10 +169,10 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                "may not be directly comparable.",
                                className="muted"),
                     ], className="panel"),
-                    html.Section([
-                        html.H2("Sync history"),
+                    html.Details([
+                        html.Summary("Sync history", id="sync-history-summary"),
                         html.Div(id="sync-history"),
-                    ], className="panel history-panel"),
+                    ], id="sync-history-panel", className="panel history-panel", open=False),
                 ], className="content-grid"),
             ]),
         ]),
@@ -179,6 +180,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         dcc.Store(id="pending-action"),
         dcc.Store(id="discovery-log-run"),
         dcc.Store(id="stations-data", data=[]),
+        dcc.Store(id="sync-history-data"),
         dcc.Store(id="latest-discharge-date", data=end),
         dcc.ConfirmDialog(id="data-confirm"),
         dcc.Interval(id="sync-poll", interval=2000, n_intervals=0),
@@ -249,13 +251,16 @@ def create_app(database=None, sync_manager=None) -> Dash:
         Output("discovery-log-panel", "hidden"),
         Output("discovery-log-panel", "key"),
         Output("discovery-log-run", "data"),
+        Output("sync-history-summary", "children"),
+        Output("sync-history-data", "data"),
         Input("sync-poll", "n_intervals"), Input("sync-request", "data"),
         State("stations-data", "data"), State("latest-discharge-date", "data"),
         State("discovery-log-run", "data"),
         State("refresh-stations", "n_clicks"),
+        State("sync-history-data", "data"),
     )
     def refresh(_ticks, _request, previous_stations, previous_latest, previous_discovery,
-                reload_clicks):
+                 reload_clicks, previous_history=None):
         stations = database.stations()
         for station in stations:
             for key in ("first_discharge", "last_discharge"):
@@ -266,11 +271,19 @@ def create_app(database=None, sync_manager=None) -> Dash:
         busy = manager.busy
         status = f"{latest['status'].capitalize()}: {latest['message']}" if latest else (
             "No measurements downloaded yet. Check stations, then click Check for New Station Data.")
-        history = html.Table([
-            html.Thead(html.Tr([html.Th(x) for x in ("Started (UTC)", "Result", "Summary")])),
-            html.Tbody([html.Tr([html.Td(r["started_at"][:19]), html.Td(r["status"]),
-                                 html.Td(r["message"])]) for r in runs]),
-        ]) if runs else html.P("No sync history yet.", className="muted")
+        history_items = database.query("""
+            SELECT i.*, s.name AS station_name, se.parameter, se.frequency, se.unit
+            FROM sync_items i
+            LEFT JOIN stations s ON s.id=i.station_id
+            LEFT JOIN series se ON se.id=i.series_id
+            WHERE i.run_id IN (SELECT id FROM sync_runs ORDER BY started_at DESC LIMIT 20)
+            ORDER BY i.started_at, i.id
+        """)
+        history_data = {"runs": runs, "items": history_items}
+        if history_data == previous_history:
+            history_summary, history = no_update, no_update
+        else:
+            history_summary, history = history_view(runs, history_items)
         items = database.query("""
             SELECT s.name, i.* FROM sync_items i LEFT JOIN stations s ON s.id=i.station_id
             WHERE run_id=? ORDER BY started_at
@@ -304,7 +317,8 @@ def create_app(database=None, sync_manager=None) -> Dash:
                 True if open_log else no_update,
                 not bool(events),
                 discovery_id if open_log else no_update,
-                discovery_id)
+                discovery_id, history_summary,
+                history_data if history_data != previous_history else no_update)
 
     @app.callback(
         Output("sync-stations-table", "data"), Output("sync-stations-table", "selected_row_ids"),
