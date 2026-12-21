@@ -55,6 +55,19 @@ Daily mean discharge, daily mean water level, and available daily/monthly mean
 water temperature are imported. File numbers are discovered from eHYD's
 catalogue, not hardcoded. No API key is required.
 
+The station table's **Downloaded measurements** column shows the earliest and
+latest stored non-missing dates for each measurement series, with daily and monthly
+series listed separately. These ranges may contain gaps. Series without stored
+values show **Not downloaded**; retained data remains visible regardless of current
+catalogue availability. **Last successful sync** is the download time, not an
+observation date.
+
+**Measurement completeness** shows expected values, missing values and the missing
+percentage for each series within that same date range (inclusive). Expected values
+are calendar days for daily series or calendar months for monthly series. Missing
+values include both stored nulls and absent dates; dates outside the displayed
+range are not counted. Series without non-missing values show **Not downloaded**.
+
 All discovered stations appear on the map, including closed stations and lake
 gauges without discharge. Green markers indicate selected stations; red markers
 indicate excluded stations, independently of sync success or official closure.

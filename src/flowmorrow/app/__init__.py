@@ -99,6 +99,8 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                 {"name": "Official status", "id": "official_status"},
                                 {"name": "Catalogue", "id": "catalogue"},
                                 {"name": "Available measurements", "id": "measurements"},
+                                {"name": "Downloaded measurements", "id": "downloaded_measurements"},
+                                {"name": "Measurement completeness", "id": "measurement_completeness"},
                                 {"name": "Last successful sync (UTC)", "id": "last_success"},
                             ],
                             data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
@@ -109,6 +111,15 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                 "catalogue": "Whether the station has an available eHYD catalogue entry.",
                                 "measurements": "Measurement types found during station discovery; "
                                                 "these may not have been downloaded yet.",
+                                "downloaded_measurements": "First and last stored non-missing measurement "
+                                                            "dates per series; gaps may exist within "
+                                                            "this range. Not downloaded means no "
+                                                            "non-missing values are stored.",
+                                "measurement_completeness": "Expected calendar days or months between "
+                                                             "the first and last stored non-missing "
+                                                             "dates, inclusive. Missing includes null "
+                                                             "values and absent dates within that range. "
+                                                             "Percentage = missing / expected × 100.",
                                 "last_success": "When the last successful download finished (UTC), "
                                                 "not the date of the latest measurement.",
                             },
@@ -119,6 +130,12 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                         "fontSize": 12, "padding": "9px", "whiteSpace": "normal",
                                         "height": "auto", "minWidth": "90px", "maxWidth": "260px"},
                             style_header={"fontWeight": "600", "backgroundColor": "#edf3f6"},
+                            style_cell_conditional=[
+                                {"if": {"column_id": "downloaded_measurements"},
+                                 "whiteSpace": "pre-line", "minWidth": "280px", "maxWidth": "360px"},
+                                {"if": {"column_id": "measurement_completeness"},
+                                 "whiteSpace": "pre-line", "minWidth": "280px", "maxWidth": "360px"},
+                            ],
                         ),
                         html.Details([
                             html.Summary("Sync log"),
@@ -349,6 +366,19 @@ def create_app(database=None, sync_manager=None) -> Dash:
             "official_status": "Closed" if s["closed"] else "Active",
             "catalogue": "Available" if s["catalog_available"] else "Unavailable",
             "measurements": s["measurements"] or "None offered / not verified",
+            "downloaded_measurements": "\n".join(
+                f"{measurement_label(series)}: "
+                + (f"{series['first_day']} → {series['last_day']}"
+                   if series["first_day"] else "Not downloaded")
+                for series in s.get("downloaded_measurements", [])
+            ) or "None downloaded",
+            "measurement_completeness": "\n".join(
+                f"{measurement_label(series)}: "
+                + (f"{series['expected_values']:,} expected · "
+                   f"{series['missing_values']:,} missing ({series['missing_percentage']:.1f}%)"
+                   if series["expected_values"] is not None else "Not downloaded")
+                for series in s.get("downloaded_measurements", [])
+            ) or "None downloaded",
             "last_success": s["last_success"] or "—",
         } for s in stations]
         saved = sorted(f"{s['river_id']}:{s['id']}" for s in stations if s["sync_enabled"])

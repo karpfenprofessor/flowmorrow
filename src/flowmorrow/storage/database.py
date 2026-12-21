@@ -212,7 +212,7 @@ class Database:
 
     def stations(self, river="gail"):
         get_river(river)
-        return self.query("""
+        stations = self.query("""
             SELECT s.*, rs.river_id, rs.sync_enabled,
                 (SELECT min(o.day) FROM observations o JOIN series r ON r.id=o.series_id
                  WHERE r.station_id=s.id AND r.parameter='discharge'
@@ -232,6 +232,33 @@ class Database:
             FROM stations s JOIN river_stations rs ON rs.station_id=s.id
             WHERE rs.river_id=? ORDER BY s.watercourse, s.name
         """, [river])
+        coverage = self.query("""
+            SELECT r.id, r.station_id, r.parameter, r.frequency, r.unit,
+                   CAST(min(o.day) AS VARCHAR) AS first_day,
+                   CAST(max(o.day) AS VARCHAR) AS last_day,
+                   CASE r.frequency
+                       WHEN 'daily' THEN date_diff('day', min(o.day), max(o.day)) + 1
+                       WHEN 'monthly' THEN date_diff('month', min(o.day), max(o.day)) + 1
+                   END AS expected_values,
+                   count(DISTINCT CASE WHEN r.frequency='monthly'
+                         THEN date_trunc('month', o.day) ELSE o.day END) AS valid_values
+            FROM series r
+            JOIN river_stations rs ON rs.station_id=r.station_id
+            LEFT JOIN observations o ON o.series_id=r.id AND o.value IS NOT NULL
+            WHERE rs.river_id=?
+            GROUP BY r.id, r.station_id, r.parameter, r.frequency, r.unit
+            ORDER BY r.parameter, r.frequency, r.id
+        """, [river])
+        by_station = {station["id"]: [] for station in stations}
+        for series in coverage:
+            expected = series["expected_values"]
+            missing = expected - series["valid_values"] if expected is not None else None
+            series["missing_values"] = missing
+            series["missing_percentage"] = 100 * missing / expected if expected else None
+            by_station.setdefault(series["station_id"], []).append(series)
+        for station in stations:
+            station["downloaded_measurements"] = by_station[station["id"]]
+        return stations
 
     def default_range(self, river="gail"):
         get_river(river)
