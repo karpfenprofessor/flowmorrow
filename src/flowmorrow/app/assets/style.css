@@ -31,6 +31,41 @@ body {
     width: 100%;
 }
 
+/* A sibling control, not a child of the clickable Model tab. */
+button.model-frequency-toggle {
+    position: fixed;
+    top: calc(var(--header-height, 60px) + var(--main-tabs-height, 42px) / 2);
+    right: calc(100% / 3 + 8px);
+    transform: translateY(-50%);
+    z-index: 9;
+    display: flex;
+    padding: 3px;
+    gap: 2px;
+    border: 1px solid #dbe5e9;
+    border-radius: 6px;
+    background: #edf3f6;
+    color: #647687;
+    font: inherit;
+    font-size: 11px;
+}
+
+.model-frequency-toggle span { padding: 3px 5px; border-radius: 3px; }
+.model-frequency-toggle[data-frequency="daily"] .frequency-daily,
+.model-frequency-toggle[data-frequency="hourly"] .frequency-hourly {
+    background: #087f8c;
+    color: white;
+}
+.model-frequency-toggle:focus-visible { outline: 3px solid #80c4cb; outline-offset: 2px; }
+
+/* Keep the label centered and avoid collisions when the tab gets narrow. */
+@media (max-width: 850px) {
+    #main-tabs .tab { padding-bottom: 38px; }
+    button.model-frequency-toggle {
+        top: calc(var(--header-height, 60px) + var(--main-tabs-height, 42px) - 19px);
+        right: calc(100% / 3 + 4px);
+    }
+}
+
 #historical-tabs, #model-tabs, #forecast-tabs {
     position: sticky;
     top: calc(var(--header-height, 60px) + var(--main-tabs-height, 42px));

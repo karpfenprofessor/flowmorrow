@@ -262,6 +262,14 @@ def create_app(database=None, sync_manager=None) -> Dash:
                 ]),
             ]),
         ]),
+        html.Button([
+            html.Span("Daily", className="frequency-daily"),
+            html.Span("Hourly", className="frequency-hourly"),
+        ], id="model-frequency-toggle", className="model-frequency-toggle",
+            n_clicks=0, type="button", role="switch",
+            title="Default subtab when opening Historical Measurements",
+            **{"aria-label": "Hourly default for Historical Measurements",
+               "aria-checked": "false", "data-frequency": "daily"}),
         dcc.Store(id="sync-request"),
         dcc.Store(id="forecast-result"),
         dcc.Store(id="pending-action"),
@@ -273,6 +281,30 @@ def create_app(database=None, sync_manager=None) -> Dash:
         dcc.ConfirmDialog(id="data-confirm"),
         dcc.Interval(id="sync-poll", interval=2000, n_intervals=0, disabled=True),
     ], className="app-shell")
+
+    @app.callback(
+        Output("model-frequency-toggle", "data-frequency"),
+        Output("model-frequency-toggle", "aria-checked"),
+        Input("model-frequency-toggle", "n_clicks"),
+        State("model-frequency-toggle", "data-frequency"),
+        prevent_initial_call=True,
+    )
+    def toggle_frequency(clicks, frequency):
+        if not clicks:
+            return no_update, no_update
+        hourly = frequency != "hourly"
+        return ("hourly" if hourly else "daily"), ("true" if hourly else "false")
+
+    @app.callback(
+        Output("historical-tabs", "value"),
+        Input("main-tabs", "value"),
+        Input("model-frequency-toggle", "data-frequency"),
+    )
+    def historical_default(main_tab, frequency):
+        # Manual subtab choices do not change the default; apply it on entry.
+        if main_tab != "historical":
+            return no_update
+        return "hourly" if frequency == "hourly" else "daily"
 
     @app.callback(
         Output("sync-log-panel", "open"), Output("sync-log-panel", "key"),

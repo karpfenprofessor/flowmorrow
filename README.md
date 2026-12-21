@@ -26,6 +26,11 @@ The main menu and the active tab’s submenu stay below the header as you scroll
 
 Open **Historical Measurements → Daily** (selected by default) for station controls
 and charts. The **Hourly** subtab is empty for now.
+The **Daily / Hourly** toggle at the right of the **Model** main-menu tab sets
+which historical subtab opens when you enter Historical Measurements (and switches
+it immediately if already open). You can still choose either historical subtab
+manually without changing this default. The toggle starts on Daily on page load;
+it does not change model preparation, training or stored data.
 
 1. Choose **Gail** or **Isel**. On the first visit, Flowmorrow discovers stations
    without downloading measurements.

@@ -156,13 +156,42 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNotNone(find(log_panel, "discovery-log"))
         self.assertIsNotNone(find(log_panel, "discovery-status"))
         self.assertIsNone(find(app.layout, "chart-dates").end_date)
-        self.assertEqual(len(app.callback_map), 18)
+        self.assertEqual(len(app.callback_map), 20)
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
         tabs = find(app.layout, "main-tabs")
         self.assertEqual(tabs.children[0].label, "Historical Measurements")
         self.assertEqual(tabs.children[2].label, "Forecast")
         self.assertEqual(tabs.children[2].value, "forecast")
         self.assertEqual(find(tabs.children[2], "forecast-tabs").children[0].label, "Weather")
+
+    def test_frequency_toggle_defaults_to_daily_outside_clickable_tabs(self):
+        app = self.app()
+        toggle = find(app.layout, "model-frequency-toggle")
+        props = toggle.to_plotly_json()["props"]
+        self.assertIn(toggle, app.layout.children)
+        self.assertIsNone(find(find(app.layout, "main-tabs"), toggle.id))
+        self.assertEqual(props["role"], "switch")
+        self.assertEqual(props["data-frequency"], "daily")
+        self.assertEqual(props["aria-checked"], "false")
+        self.assertIn("Historical Measurements", props["aria-label"])
+        self.assertEqual(find(app.layout, "main-tabs").children[1].label, "Model")
+
+    def test_frequency_toggle_changes_default_without_selecting_main_tab(self):
+        from dash import no_update
+
+        app = self.app()
+        toggle = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
+                      if "model-frequency-toggle.data-frequency" in key)
+        default = app.callback_map["historical-tabs.value"]["callback"].__wrapped__
+        self.assertEqual(toggle(0, "daily"), (no_update, no_update))
+        self.assertEqual(toggle(1, "daily"), ("hourly", "true"))
+        self.assertEqual(toggle(2, "hourly"), ("daily", "false"))
+        for frequency in ("daily", "hourly"):
+            self.assertEqual(default("historical", frequency), frequency)
+            self.assertIs(default("model", frequency), no_update)
+            self.assertIs(default("forecast", frequency), no_update)
+        inputs = app.callback_map["historical-tabs.value"]["inputs"]
+        self.assertNotIn({"id": "historical-tabs", "property": "value"}, inputs)
 
     def test_historical_menu_has_daily_and_empty_hourly(self):
         app = self.app()
