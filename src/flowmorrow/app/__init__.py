@@ -176,6 +176,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
                     ], id="sync-history-panel", className="panel history-panel", open=False),
                 ], className="content-grid"),
             ]),
+            dcc.Tab(label="Forecast", value="forecast", children=[]),
         ]),
         dcc.Store(id="sync-request"),
         dcc.Store(id="pending-action"),

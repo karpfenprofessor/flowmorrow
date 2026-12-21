@@ -128,6 +128,9 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
         tabs = find(app.layout, "main-tabs")
         self.assertEqual(tabs.children[0].label, "Historical Measurements")
+        self.assertEqual(tabs.children[1].label, "Forecast")
+        self.assertEqual(tabs.children[1].value, "forecast")
+        self.assertEqual(tabs.children[1].children, [])
 
     def test_station_table_expands_without_vertical_scroll_or_fixed_headers(self):
         table = find(self.app().layout, "sync-stations-table")
