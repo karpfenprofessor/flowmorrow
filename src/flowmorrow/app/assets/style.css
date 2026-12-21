@@ -1,0 +1,45 @@
+:root {
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #172b3a;
+    background: #f7f9fb;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+}
+
+.app-shell {
+    min-height: 100vh;
+}
+
+.app-header {
+    display: flex;
+    align-items: center;
+    min-height: 72px;
+    padding: 16px clamp(20px, 4vw, 48px);
+    background: #ffffff;
+    border-bottom: 1px solid #e3e8ee;
+}
+
+.app-name {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 650;
+    letter-spacing: -0.5px;
+}
+
+.content-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+    gap: 24px;
+    padding: clamp(20px, 4vw, 48px);
+}
+
+/* Future content containers sit side by side or stack as space allows. */
+.content-grid > * {
+    min-width: 0;
+}
