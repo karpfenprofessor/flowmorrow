@@ -30,6 +30,12 @@ def create_app(database=None, sync_manager=None) -> Dash:
                           title=f"Version {__version__}"),
             ], className="app-name"),
             html.Div([
+                html.Span("⟳", className="activity-icon", **{"aria-hidden": "true"}),
+                html.Span("Idle", id="activity-label", className="visually-hidden"),
+            ], id="global-activity", className="global-activity", role="status",
+                title="Idle", **{"aria-live": "polite", "data-active": "false",
+                               "data-busy": "false"}),
+            html.Div([
                 dcc.Dropdown(id="river-selector", options=[
                     {"label": r.label, "value": r.id} for r in RIVERS.values()],
                              value="gail", clearable=False, placeholder="Select a river"),
@@ -266,6 +272,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         Output("discovery-log-run", "data"),
         Output("sync-history-summary", "children"),
         Output("sync-history-data", "data"),
+        Output("global-activity", "data-busy"),
         Input("sync-poll", "n_intervals"), Input("sync-request", "data"),
         Input("river-selector", "value"),
         State("stations-data", "data"), State("latest-discharge-date", "data"),
@@ -350,7 +357,8 @@ def create_app(database=None, sync_manager=None) -> Dash:
                 not bool(events),
                 discovery_id if open_log else no_update,
                 discovery_id, history_summary,
-                history_data if history_data != previous_history else no_update)
+                history_data if history_data != previous_history else no_update,
+                "true" if manager.busy else "false")
 
     @app.callback(
         Output("sync-stations-table", "data"), Output("sync-stations-table", "selected_row_ids"),

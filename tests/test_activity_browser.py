@@ -1,0 +1,100 @@
+"""Opt-in browser checks; all provider and external network access is disabled."""
+
+import os
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import patch
+
+from flowmorrow.app import create_app
+from flowmorrow.storage.database import Database
+from flowmorrow.sync import SyncManager
+
+
+@unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
+                     "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
+class ActivityBrowserTests(unittest.TestCase):
+    def test_requests_background_work_layout_and_reduced_motion(self):
+        from playwright.sync_api import sync_playwright, expect
+        from werkzeug.serving import make_server
+
+        with TemporaryDirectory() as directory:
+            db = Database(directory)
+            manager = SyncManager(db)
+            with patch.object(manager, "start_discovery", return_value=False):
+                app = create_app(db, manager)
+                server = make_server("127.0.0.1", 0, app.server, threaded=True)
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with sync_playwright() as playwright:
+                        browser = playwright.chromium.launch(
+                            channel=os.environ.get("FLOWMORROW_BROWSER_CHANNEL", "chrome"),
+                            headless=True)
+                        page = browser.new_page(viewport={"width": 1500, "height": 1000})
+                        page.route("**/*", lambda route: route.continue_()
+                                   if route.request.url.startswith("http://127.0.0.1:")
+                                   else route.abort())
+                        errors = []
+                        page.on("pageerror", lambda error: errors.append(str(error)))
+                        page.goto(f"http://127.0.0.1:{server.server_port}")
+                        indicator = page.locator("#global-activity")
+                        expect(page.locator("#sync-status")).to_contain_text(
+                            "No measurements downloaded", timeout=20000)
+                        expect(indicator).to_have_attribute("data-active", "false")
+
+                        # Hold two real fetches to verify overlap and error cleanup.
+                        held = []
+
+                        def callbacks(route):
+                            if route.request.post_data_json.get("changedPropIds") == ["activity-test"]:
+                                held.append(route)
+                            else:
+                                route.continue_()
+
+                        page.route("**/_dash-update-component", callbacks)
+                        page.evaluate("""() => {
+                            for (let i = 0; i < 2; i++) {
+                                fetch('/_dash-update-component', {
+                                    method: 'POST',
+                                    body: JSON.stringify({changedPropIds: ['activity-test']})
+                                }).catch(() => {});
+                            }
+                        }""")
+                        expect(indicator).to_have_attribute("data-active", "true")
+                        self.assertEqual(len(held), 2)
+                        held[0].fulfill(status=200, body="{}")
+                        expect(indicator).to_have_attribute("data-active", "true")
+                        held[1].abort()
+                        expect(indicator).to_have_attribute("data-active", "false")
+
+                        # The global guard also covers workers on a different river.
+                        manager.guard.acquire()
+                        try:
+                            expect(indicator).to_have_attribute("data-busy", "true", timeout=10000)
+                            expect(indicator).to_have_attribute("data-active", "true")
+                            self.assertEqual(indicator.locator(".activity-icon").evaluate(
+                                "el => getComputedStyle(el).animationName"), "activity-spin")
+                            page.emulate_media(reduced_motion="reduce")
+                            self.assertEqual(indicator.locator(".activity-icon").evaluate(
+                                "el => getComputedStyle(el).animationName"), "none")
+                        finally:
+                            manager.guard.release()
+                        expect(indicator).to_have_attribute("data-active", "false", timeout=10000)
+                        for width in (1500, 900, 390):
+                            page.set_viewport_size({"width": width, "height": 1000})
+                            box = indicator.bounding_box()
+                            self.assertAlmostEqual(box["x"] + box["width"] / 2, width / 2, delta=1)
+                            for selector in (".app-name", ".river-selector"):
+                                other = page.locator(selector).bounding_box()
+                                self.assertTrue(
+                                    box["x"] + box["width"] <= other["x"]
+                                    or other["x"] + other["width"] <= box["x"]
+                                    or box["y"] + box["height"] <= other["y"]
+                                    or other["y"] + other["height"] <= box["y"])
+                        self.assertEqual(errors, [])
+                        browser.close()
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=10)
+                    db.close()

@@ -35,7 +35,7 @@ class AppLayoutTests(unittest.TestCase):
     def test_header_has_gail_river_selector(self):
         app = self.app()
         header = app.layout.children[0]
-        title, selector = header.children
+        title, indicator, selector = header.children
         (dropdown,) = selector.children
 
         self.assertEqual(title.children[0], "Flowmorrow")
@@ -44,6 +44,29 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(dropdown.options[1], {"label": "Isel", "value": "isel"})
         self.assertEqual(dropdown.value, "gail")
         self.assertEqual(dropdown.placeholder, "Select a river")
+        self.assertEqual(indicator.id, "global-activity")
+
+    def test_global_activity_starts_idle_and_is_accessible(self):
+        indicator = find(self.app().layout, "global-activity")
+        props = indicator.to_plotly_json()["props"]
+        self.assertEqual(props["data-active"], "false")
+        self.assertEqual(props["data-busy"], "false")
+        self.assertEqual(props["role"], "status")
+        self.assertEqual(props["aria-live"], "polite")
+        self.assertEqual(find(indicator, "activity-label").children, "Idle")
+
+    def test_global_activity_tracks_worker_even_for_another_river(self):
+        app = self.app()
+        callback = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
+                        if "global-activity.data-busy" in key)
+        manager = app.flowmorrow_sync
+        self.assertEqual(callback(0, None, "isel", [], None, None, 0)[-1], "false")
+        manager.guard.acquire()
+        try:
+            self.assertEqual(callback(0, None, "isel", [], None, None, 0)[-1], "true")
+        finally:
+            manager.guard.release()
+        self.assertEqual(callback(0, None, "isel", [], None, None, 0)[-1], "false")
 
     def test_header_displays_package_version(self):
         with patch("flowmorrow.app.__version__", "0.1.0"):
