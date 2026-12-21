@@ -195,5 +195,7 @@ class AppLayoutTests(unittest.TestCase):
                         if "sync-details.children" in key)
         result = callback(0, None, [], None, None, 0)
         self.assertEqual(result[1], "Failed: Sync failed")
-        self.assertIn("UTC  1 / catalogue: failed; 2 new; 1 revised; Error: Example failure",
-                      result[5])
+        self.assertIn("UTC  1 (HZB 1) / Catalogue check: failed", result[5])
+        self.assertIn("; duration: ", result[5])
+        self.assertIn("; Error: Example failure", result[5])
+        self.assertNotIn("rows parsed", result[5])

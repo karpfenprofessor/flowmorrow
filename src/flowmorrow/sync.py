@@ -6,6 +6,7 @@ from pathlib import Path
 from threading import Lock, Thread
 from uuid import uuid4
 
+from flowmorrow.formatting import measurement_label
 from flowmorrow.providers.ehyd import EhydClient, SERVICES, parse_csv
 from flowmorrow.storage.database import now
 
@@ -68,16 +69,20 @@ class SyncManager:
             db.log_discovery(run_id, f"Found {len(stations)} stations in the catchment area.")
             errors = []
             for index, station in enumerate(stations, 1):
+                label = (f"{station['name']} (HZB {station['id']}, "
+                         f"{station.get('watercourse') or 'Unknown watercourse'})")
                 db.log_discovery(
-                    run_id, f"Checking measurements {index}/{len(stations)}: {station['name']}")
+                    run_id, f"Checking measurements {index}/{len(stations)}: {label}")
                 try:
                     products = client.series(station["id"])
                     db.save_series(station["id"], products)
+                    measurements = "; ".join(measurement_label(product) for product in products)
                     db.log_discovery(
-                        run_id, f"{station['name']}: {len(products)} measurement series available.")
+                        run_id, f"{label}: {len(products)} measurement series available"
+                        + (f": {measurements}." if products else " (none offered)."))
                 except Exception as exc:
                     errors.append(f"{station['name']}: {exc}")
-                    db.log_discovery(run_id, f"Error checking {station['name']}: {exc}")
+                    db.log_discovery(run_id, f"Error checking {label}: {exc}")
             status = "partial" if errors else "success"
             message = (f"{len(stations)} stations discovered; new stations start unselected."
                        + (" Catalogue errors: " + "; ".join(errors) if errors else ""))
@@ -185,7 +190,9 @@ class SyncManager:
                         imported = True
                         db.finish_item(item_id, "success", inserted=inserted, updated=updated,
                                        row_count=len(parsed.observations), checksum=checksum,
-                                       archive_path=archive)
+                                       archive_path=archive,
+                                       first_day=min(day for day, _ in parsed.observations),
+                                       last_day=max(day for day, _ in parsed.observations))
                         if old and old != str(archive):
                             Path(old).unlink(missing_ok=True)
                         successes += 1

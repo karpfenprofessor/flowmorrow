@@ -6,8 +6,9 @@ from uuid import uuid4
 from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_update, set_props
 
 from flowmorrow import __version__
-from flowmorrow.app.history import history_view
+from flowmorrow.app.history import duration, history_view
 from flowmorrow.app.views import PARAMETERS, chart, station_map
+from flowmorrow.formatting import measurement_label
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
 
@@ -279,19 +280,31 @@ def create_app(database=None, sync_manager=None) -> Dash:
             WHERE i.run_id IN (SELECT id FROM sync_runs ORDER BY started_at DESC LIMIT 20)
             ORDER BY i.started_at, i.id
         """)
+        for item in history_items:
+            for field in ("first_day", "last_day"):
+                if item[field] is not None:
+                    item[field] = item[field].isoformat()
         history_data = {"runs": runs, "items": history_items}
         if history_data == previous_history:
             history_summary, history = no_update, no_update
         else:
             history_summary, history = history_view(runs, history_items)
         items = database.query("""
-            SELECT s.name, i.* FROM sync_items i LEFT JOIN stations s ON s.id=i.station_id
+            SELECT s.name, i.*, se.parameter, se.frequency, se.unit
+            FROM sync_items i LEFT JOIN stations s ON s.id=i.station_id
+            LEFT JOIN series se ON se.id=i.series_id
             WHERE run_id=? ORDER BY started_at
         """, [latest["id"]]) if latest else []
         details = "\n".join(
-            f"{i['started_at'][:19]} UTC  {i['name'] or i['station_id']} / "
-            f"{i['series_id'] or 'catalogue'}: {i['status']}; "
-            f"{i['inserted']} new; {i['updated']} revised"
+            f"{i['started_at'][:19]} UTC  {i['name'] or i['station_id']} "
+            f"(HZB {i['station_id']}) / "
+            f"{measurement_label(i) if i['series_id'] else 'Catalogue check'}: "
+            f"{i['status']}"
+            + (f"; {i['inserted']} new; {i['updated']} revised; {i['row_count']} rows parsed"
+               if i["series_id"] and i["status"] == "success" else "")
+            + (f"; downloaded dates {i['first_day']} → {i['last_day']}"
+               if i["first_day"] and i["last_day"] else "")
+            + f"; duration: {duration(i['started_at'], i['finished_at'], i['status'] == 'running')}"
             + (f"; Error: {i['error']}" if i["error"] else "")
             for i in items
         )
