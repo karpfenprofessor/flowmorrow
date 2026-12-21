@@ -17,9 +17,10 @@ from test_history import FakeClient
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
                      "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
 class BrowserTests(unittest.TestCase):
-    def test_model_subtabs_are_empty_and_aligned_with_parent(self):
+    def test_model_subtabs_and_preparation_are_aligned_with_parent(self):
         from playwright.sync_api import sync_playwright, expect
         from werkzeug.serving import make_server
+        from test_history import series, station
 
         def offline_map(stations, selected, river="gail"):
             figure = station_map(stations, selected, river)
@@ -28,6 +29,16 @@ class BrowserTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory, patch("flowmorrow.app.station_map", offline_map):
             db = Database(directory)
+            db.save_stations([station()])
+            daily = series()
+            level = {**daily, "id": "level", "parameter": "water_level", "unit": "cm"}
+            monthly = {**daily, "id": "monthly", "frequency": "monthly"}
+            db.save_series("1", [daily, level, monthly])
+            db.apply_selection(["1"])
+            for sid, days in [(daily["id"], (1, 2, 4, 5)), ("level", (2, 3, 4))]:
+                for day in days:
+                    db.execute("INSERT INTO observations (series_id, day, value) VALUES (?, ?, ?)",
+                               [sid, f"2024-01-{day:02}", 1])
             manager = SyncManager(db, lambda: FakeClient())
             app = create_app(db, manager)
             server = make_server("127.0.0.1", 0, app.server, threaded=True)
@@ -53,7 +64,7 @@ class BrowserTests(unittest.TestCase):
                         submenu = page.locator(".model-subtabs")
                         expect(submenu).to_be_visible()
                         parent_box = model.bounding_box()
-                        submenu_box = submenu.bounding_box()
+                        submenu_box = page.locator("#model-tabs").bounding_box()
                         self.assertAlmostEqual(parent_box["x"], submenu_box["x"], delta=1)
                         self.assertAlmostEqual(parent_box["width"], submenu_box["width"], delta=1)
                         self.assertGreaterEqual(submenu_box["y"],
@@ -62,7 +73,107 @@ class BrowserTests(unittest.TestCase):
                             tab = page.locator("#model-tabs .tab").filter(has_text=label)
                             tab.click()
                             expect(tab).to_have_class(re.compile(r"\bmodel-subtab--selected\b"))
-                            expect(submenu.locator(".tab-content")).to_be_empty()
+                            if label == "Preparation":
+                                expect(page.locator("#preparation-measurements")).to_be_visible()
+                                expect(page.locator("#preparation-chart")).to_have_count(0)
+                                table = page.locator("#preparation-measurements")
+                                expect(table).to_contain_text("2024-01-05")
+                                expect(table.locator("th.dash-filter")).to_have_count(0)
+                                expect(page.locator("#preparation-water-categories")).to_be_visible()
+                                expect(page.locator("#preparation-weather-categories")).to_be_visible()
+                                # Headers and body must share the same column boundaries,
+                                # even when the narrow viewport scrolls the table horizontally.
+                                alignment = table.evaluate("""table => {
+                                    const columns = ['name', 'measurement', 'first_day',
+                                        'last_day', 'valid_count', 'missing_count'];
+                                    return columns.map(column => {
+                                        const cells = [...table.querySelectorAll(
+                                            `[data-dash-column="${column}"]`)];
+                                        const header = cells.find(c => c.classList.contains('dash-header'));
+                                        const data = cells.find(c => c.classList.contains('dash-cell'));
+                                        return [header, data].map(cell => {
+                                            const rect = cell.getBoundingClientRect();
+                                            return {left: rect.left, width: rect.width};
+                                        });
+                                    });
+                                }""")
+                                for header, body in alignment:
+                                    self.assertAlmostEqual(header["left"], body["left"], delta=1)
+                                    self.assertAlmostEqual(header["width"], body["width"], delta=1)
+                                if width == 1440:
+                                    start = page.locator("#preparation-start")
+                                    expect(start).to_be_disabled()
+                                    water_filter = page.locator("#preparation-water-categories")
+                                    measurement_filter = water_filter.locator("input")
+                                    measurement_filter.fill("discharge")
+                                    measurement_filter.press("Enter")
+                                    expect(table).not_to_contain_text("Daily mean water level")
+                                    table.locator("tr").filter(has_text="Daily mean discharge").get_by_role(
+                                        "checkbox").check()
+                                    expect(start).to_be_enabled()
+                                    measurement_filter.fill("water level")
+                                    measurement_filter.press("Enter")
+                                    table.locator("tr").filter(has_text="Daily mean water level").get_by_role(
+                                        "checkbox").check()
+                                    expect(page.locator("#preparation-selection-summary")).to_contain_text(
+                                        "2024-01-02 → 2024-01-04")
+                                    # Hide an already checked input; the run must still include it.
+                                    water_filter.locator(".Select-value-icon").first.click()
+                                    expect(table).not_to_contain_text("Daily mean discharge")
+                                    expect(page.locator("#preparation-selection-summary")).to_contain_text(
+                                        "2 measurements selected")
+                                    entered, release = Event(), Event()
+                                    original = db.prepare_measurements
+
+                                    def gated_prepare(ids, river, run_id, report):
+                                        def observe(step, status, message):
+                                            report(step, status, message)
+                                            if step == "trim" and status == "running":
+                                                entered.set()
+                                                if not release.wait(15):
+                                                    raise RuntimeError("Browser did not release test gate")
+                                        return original(ids, river, run_id, observe)
+
+                                    with patch.object(db, "prepare_measurements", gated_prepare):
+                                        try:
+                                            start.click()
+                                            expect(page.locator("#preparation-run-status")).to_have_text(
+                                                "Running…", timeout=10000)
+                                            self.assertTrue(entered.is_set())
+                                            expect(page.locator(".prep-step--running")).to_contain_text("Trim & align")
+                                            expect(start).to_be_disabled()
+                                            expect(page.locator("#global-activity")).to_have_attribute(
+                                                "data-preparing", "true")
+                                        finally:
+                                            release.set()
+                                        expect(page.locator("#preparation-run-status")).to_have_text(
+                                            "Complete", timeout=15000)
+                                    expect(page.locator(".prep-step--completed")).to_have_count(3)
+                                    expect(page.locator("#preparation-result")).to_contain_text(
+                                        "2024-01-02 → 2024-01-04")
+                                    self.assertEqual(db.prepared_summary()["row_count"], 6)
+                                    self.assertEqual(db.prepared_summary()["missing_count"], 1)
+                                    expect(page.locator("#global-activity")).to_have_attribute(
+                                        "data-preparing", "false")
+                                    weather_filter = page.locator("#preparation-weather-categories")
+                                    weather_filter.locator("input").fill("precipitation")
+                                    weather_filter.locator("input").press("Enter")
+                                    water_filter.locator(".Select-clear-zone").click()
+                                    expect(page.locator("#preparation-table-empty")).to_contain_text(
+                                        "No measurements match")
+                                    expect(start).to_be_enabled()
+                                    weather_filter.locator(".Select-clear-zone").click()
+                                    expect(table).to_contain_text("Daily mean discharge")
+                                    expect(table.locator("tr").filter(has_text="Daily mean discharge").get_by_role(
+                                        "checkbox")).to_be_checked()
+                                    expect(table.locator("tr").filter(has_text="Daily mean water level").get_by_role(
+                                        "checkbox")).to_be_checked()
+                                    screenshot = os.environ.get("FLOWMORROW_PREPARATION_SCREENSHOT")
+                                    if screenshot:
+                                        page.screenshot(path=screenshot, full_page=True)
+                                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                            else:
+                                expect(page.locator("#preparation-start")).not_to_be_visible()
                         page.get_by_text("Forecast", exact=True).click()
                         expect(submenu).not_to_be_visible()
                     page.get_by_text("Historical Measurements", exact=True).click()

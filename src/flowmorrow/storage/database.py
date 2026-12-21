@@ -1,7 +1,7 @@
 """Serialized, short DuckDB transactions shared by UI readers and sync worker."""
 
 from contextlib import contextmanager
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 import json
 import os
 from pathlib import Path
@@ -12,6 +12,7 @@ import duckdb
 import pandas as pd
 
 from flowmorrow.rivers import RIVERS, get_river
+from flowmorrow.preparation import common_range
 
 
 def now():
@@ -68,6 +69,25 @@ class Database:
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS provider VARCHAR DEFAULT 'ehyd'")
         self.connection.execute("ALTER TABLE observations ADD COLUMN IF NOT EXISTS quality_flag VARCHAR")
         self.connection.execute("ALTER TABLE observations ADD COLUMN IF NOT EXISTS source_value DOUBLE")
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS prepared_datasets (
+                river_id VARCHAR PRIMARY KEY, run_id VARCHAR, created_at VARCHAR,
+                first_day DATE, last_day DATE, measurement_count INTEGER,
+                day_count INTEGER, row_count BIGINT, missing_count BIGINT
+            );
+            CREATE TABLE IF NOT EXISTS prepared_measurements (
+                river_id VARCHAR, series_id VARCHAR, station_id VARCHAR, station_name VARCHAR,
+                parameter VARCHAR, unit VARCHAR, frequency VARCHAR, kind VARCHAR,
+                source_first_day DATE, source_last_day DATE,
+                valid_count BIGINT, missing_count BIGINT,
+                PRIMARY KEY (river_id, series_id)
+            );
+            CREATE TABLE IF NOT EXISTS prepared_observations (
+                river_id VARCHAR, series_id VARCHAR, day DATE, value DOUBLE,
+                quality_flag VARCHAR, source_value DOUBLE,
+                PRIMARY KEY (river_id, series_id, day)
+            );
+        """)
         self.connection.execute("ALTER TABLE discovery_runs ADD COLUMN IF NOT EXISTS catalog_version INTEGER DEFAULT 1")
         self._migrate_rivers()
         # Keep each download's date range, rather than borrowing current stored coverage.
@@ -319,6 +339,103 @@ class Database:
             WHERE s.station_id IN ({placeholders}) AND s.parameter=?
             AND o.day BETWEEN ? AND ? AND rs.river_id=? ORDER BY s.id, o.day
         """, [*station_ids, parameter, start, end, river])
+
+    def daily_measurements(self, river="gail"):
+        """Daily inputs and finite-reading coverage for the saved station selection."""
+        get_river(river)
+        rows = self.query("""
+            SELECT s.id, s.station_id, s.parameter, s.unit, s.frequency, t.name, t.kind,
+                CAST(min(o.day) FILTER (WHERE isfinite(o.value)) AS VARCHAR) AS first_day,
+                CAST(max(o.day) FILTER (WHERE isfinite(o.value)) AS VARCHAR) AS last_day,
+                count(o.day) FILTER (WHERE isfinite(o.value)) AS valid_count
+            FROM series s JOIN stations t ON t.id=s.station_id
+            JOIN river_stations rs ON rs.station_id=s.station_id
+            LEFT JOIN observations o ON o.series_id=s.id
+            WHERE rs.river_id=? AND rs.sync_enabled AND s.frequency='daily'
+            GROUP BY s.id, s.station_id, s.parameter, s.unit, s.frequency, t.name, t.kind
+            ORDER BY t.name, s.station_id, s.parameter, s.id
+        """, [river])
+        for row in rows:
+            expected = ((date.fromisoformat(row["last_day"]) -
+                         date.fromisoformat(row["first_day"])).days + 1
+                        if row["first_day"] else None)
+            row["missing_count"] = expected - row["valid_count"] if expected else None
+            row["missing_percentage"] = 100 * row["missing_count"] / expected if expected else None
+        return rows
+
+    def prepared_summary(self, river="gail"):
+        get_river(river)
+        with self.lock:
+            rows = self.query("""
+                SELECT river_id, run_id, created_at, CAST(first_day AS VARCHAR) AS first_day,
+                    CAST(last_day AS VARCHAR) AS last_day, measurement_count, day_count,
+                    row_count, missing_count
+                FROM prepared_datasets WHERE river_id=?
+            """, [river])
+            if not rows:
+                return None
+            summary = rows[0]
+            summary["measurements"] = self.query("""
+                SELECT series_id, station_name, parameter, unit, valid_count, missing_count
+                FROM prepared_measurements WHERE river_id=? ORDER BY station_name, parameter, series_id
+            """, [river])
+            return summary
+
+    def prepare_measurements(self, series_ids, river="gail", run_id=None, report=None):
+        """Atomically publish a river-scoped snapshot; never alter source observations."""
+        get_river(river)
+        ids = sorted(set(series_ids or []))
+        run_id = run_id or uuid4().hex
+        report = report or (lambda *args: None)
+        report("validate", "running", f"Checking {len(ids)} selected daily measurements…")
+        with self.transaction() as con:
+            # Validate and read sources under the same lock/transaction as publication.
+            measurements = self.daily_measurements(river)
+            start, end = common_range(measurements, ids)
+            chosen = [row for row in measurements if row["id"] in ids]
+            days = (end - start).days + 1
+            report("validate", "completed",
+                   f"{len(ids)} inputs · {start} → {end} · {days:,} days in common.")
+            report("trim", "running", "Trimming inputs and making missing calendar days explicit…")
+            placeholders = ",".join("?" for _ in ids)
+            con.execute(f"""
+                CREATE TEMP TABLE preparation_stage AS
+                SELECT s.id AS series_id, CAST(d.day AS DATE) AS day,
+                    CASE WHEN isfinite(o.value) THEN o.value ELSE NULL END AS value,
+                    o.quality_flag, o.source_value
+                FROM series s
+                CROSS JOIN generate_series(?::DATE, ?::DATE, INTERVAL '1 day') AS d(day)
+                LEFT JOIN observations o ON o.series_id=s.id AND o.day=CAST(d.day AS DATE)
+                WHERE s.id IN ({placeholders})
+            """, [start, end, *ids])
+            counts = {sid: (valid, missing) for sid, valid, missing in con.execute("""
+                SELECT series_id, count(value), count(*) - count(value)
+                FROM preparation_stage GROUP BY series_id
+            """).fetchall()}
+            missing = sum(count[1] for count in counts.values())
+            report("trim", "completed",
+                   f"{days * len(ids):,} aligned rows · {missing:,} missing values kept as null.")
+            report("save", "running", "Saving the new river snapshot in one transaction…")
+            for table in ("prepared_observations", "prepared_measurements", "prepared_datasets"):
+                con.execute(f"DELETE FROM {table} WHERE river_id=?", [river])
+            con.execute("""
+                INSERT INTO prepared_datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [river, run_id, now(), start, end, len(ids), days, days * len(ids), missing])
+            for row in chosen:
+                valid, gaps = counts[row["id"]]
+                con.execute("""
+                    INSERT INTO prepared_measurements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, [river, row["id"], row["station_id"], row["name"], row["parameter"],
+                      row["unit"], row["frequency"], row["kind"], row["first_day"],
+                      row["last_day"], valid, gaps])
+            con.execute("""
+                INSERT INTO prepared_observations
+                SELECT ?, series_id, day, value, quality_flag, source_value FROM preparation_stage
+            """, [river])
+            con.execute("DROP TABLE preparation_stage")
+            summary = self.prepared_summary(river)
+        report("save", "completed", "Saved successfully. Original measurements are unchanged.")
+        return summary
 
     def start_run(self, river="gail"):
         get_river(river)

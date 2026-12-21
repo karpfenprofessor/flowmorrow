@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from flowmorrow.app import create_app
-from flowmorrow.app.views import station_map
+from flowmorrow.app.views import UNSELECTED_MARKER_SIZE, station_map
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
 from test_weather import FakeWeatherClient
@@ -49,14 +49,14 @@ class WeatherBrowserTests(unittest.TestCase):
                     expect(page.locator("#discovery-status")).to_contain_text(
                         "3 stations discovered", timeout=20000)
                     # Check actual rendering as well as Plotly's input data.
-                    page.wait_for_function("""() => {
+                    page.wait_for_function("""markerSize => {
                         const graph = document.querySelector('#station-map .js-plotly-plot');
                         const map = graph?._fullLayout?.map?._subplot?.map;
                         if (!map || !map.loaded()) return false;
                         return map.queryRenderedFeatures().filter(f => f.layer.type === 'circle')
                             .length === 3 && graph.data.every(t => t.marker.symbol === 'circle'
-                                && t.marker.color === '#9ca3af' && t.marker.size === 8);
-                    }""")
+                                && t.marker.color === '#9ca3af' && t.marker.size === markerSize);
+                    }""", arg=UNSELECTED_MARKER_SIZE)
                     expect(page.get_by_role("list", name="Station map legend")).to_be_visible()
                     water = page.locator("#sync-stations-table tr").filter(
                         has_text="Station 1").get_by_role("checkbox")

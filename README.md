@@ -65,6 +65,36 @@ every station; downloaded coverage and completeness are shown separately.
   code is normalized to zero, while missing values remain gaps. Precipitation `0`
   means less than 0.1 mm, not necessarily exactly zero.
 
+## Preparation
+
+Open **Model → Preparation** to select daily measurements from the current river's
+checked stations. The filterable table shows measurement type, unit, frequency,
+available from–to dates, valid readings, missing days and missing percentage.
+Rows start unchecked; monthly series are excluded. Separate **Water measurements**
+and **Weather measurements** multi-select dropdowns filter the table by category.
+Leave both empty to show all rows, or select categories to show matches from either
+dropdown. Filtering does not uncheck rows: hidden checked inputs remain included
+in preparation. Column sorting remains available; there is no per-column filter row.
+Changing rivers resets the measurement selection.
+
+Select inputs, review the shared date range and click **Start preparation**. The
+background workflow shows live step states and an activity log:
+
+1. **Validate** the selection and find the overlap: latest first valid date to
+   earliest last valid date, inclusive. Empty or non-overlapping inputs cannot run.
+2. **Trim & align** every input to that daily calendar. Absent days and non-finite
+   values become null; existing gaps are not filled or interpolated. Quality flags
+   and original source values are retained where available.
+3. **Save** a snapshot in `prepared_datasets`, `prepared_measurements` and
+   `prepared_observations`, each scoped by `river_id`.
+
+The saved result shows dates, measurement/day/row counts and missing values per
+measurement. Successful runs atomically replace only the current river's preparation;
+failed runs keep the previous dataset. Downloaded source data is never modified.
+Saved preparations survive app restarts and later source revisions until rerun.
+Progress is in memory; an interrupted run is not resumed after restarting.
+Preparation uses local data only, with no tooltips or availability graph.
+
 ## Local storage
 
 Data is stored in `data/flowmorrow.duckdb` and `data/csv/` (ignored by Git).

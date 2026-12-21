@@ -58,6 +58,7 @@ class AppLayoutTests(unittest.TestCase):
         props = indicator.to_plotly_json()["props"]
         self.assertEqual(props["data-active"], "false")
         self.assertEqual(props["data-busy"], "false")
+        self.assertEqual(props["data-preparing"], "false")
         self.assertEqual(props["role"], "status")
         self.assertEqual(props["aria-live"], "polite")
         icon = indicator.children[0]
@@ -155,7 +156,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNotNone(find(log_panel, "discovery-log"))
         self.assertIsNotNone(find(log_panel, "discovery-status"))
         self.assertIsNone(find(app.layout, "chart-dates").end_date)
-        self.assertEqual(len(app.callback_map), 11)
+        self.assertEqual(len(app.callback_map), 14)
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
         tabs = find(app.layout, "main-tabs")
         self.assertEqual(tabs.children[0].label, "Historical Measurements")
@@ -163,7 +164,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(tabs.children[2].value, "forecast")
         self.assertEqual(tabs.children[2].children, [])
 
-    def test_model_menu_has_two_empty_nested_tabs(self):
+    def test_model_menu_has_preparation_and_empty_training(self):
         app = self.app()
         tabs = find(app.layout, "main-tabs")
         self.assertEqual([tab.label for tab in tabs.children],
@@ -177,8 +178,36 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(subtabs.parent_className, "model-subtabs")
         self.assertEqual(subtabs.value, "preparation")
         self.assertEqual(subtabs.mobile_breakpoint, 0)
-        self.assertEqual([(tab.label, tab.value, tab.children) for tab in subtabs.children],
-                         [("Preparation", "preparation", []), ("Training", "training", [])])
+        self.assertEqual([(tab.label, tab.value) for tab in subtabs.children],
+                         [("Preparation", "preparation"), ("Training", "training")])
+        self.assertEqual(subtabs.children[1].children, [])
+        self.assertIsNotNone(find(subtabs.children[0], "preparation-measurements"))
+        self.assertIsNone(find(subtabs.children[0], "preparation-chart"))
+        table = find(subtabs.children[0], "preparation-measurements")
+        self.assertEqual(table.selected_row_ids, [])
+        self.assertEqual(table.filter_action, "none")
+        for kind in ("water", "weather"):
+            categories = find(subtabs.children[0], f"preparation-{kind}-categories")
+            self.assertTrue(categories.multi)
+            self.assertEqual(categories.value, [])
+        self.assertTrue(find(subtabs.children[0], "preparation-start").disabled)
+        self.assertTrue(find(subtabs.children[0], "preparation-poll").disabled)
+
+    def test_preparation_table_matches_station_table_base_styles(self):
+        app = self.app()
+        historical = find(app.layout, "sync-stations-table")
+        preparation = find(app.layout, "preparation-measurements")
+        self.assertEqual(preparation.style_cell, historical.style_cell)
+        self.assertEqual(preparation.style_header, historical.style_header)
+        self.assertEqual(preparation.style_table, historical.style_table)
+        self.assertEqual(preparation.filter_action, "none")
+        self.assertFalse(getattr(preparation, "tooltip_header", {}))
+        styles = {entry["if"]["column_id"]: entry
+                  for entry in preparation.style_cell_conditional}
+        self.assertGreater(int(styles["measurement"]["minWidth"][:-2]),
+                           int(styles["valid_count"]["minWidth"][:-2]))
+        for column in ("first_day", "last_day"):
+            self.assertEqual(styles[column]["whiteSpace"], "nowrap")
 
     def test_station_table_expands_without_vertical_scroll_or_fixed_headers(self):
         table = find(self.app().layout, "sync-stations-table")
