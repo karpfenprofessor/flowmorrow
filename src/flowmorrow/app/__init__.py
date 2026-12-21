@@ -18,19 +18,20 @@ def create_app(database=None, sync_manager=None) -> Dash:
     """Create the viewer; discovery begins on the first browser visit, not import."""
     database = database or Database()
     manager = sync_manager or SyncManager(database)
-    app = Dash(__name__, title="Flowmorrow", update_title=None)
+    app = Dash(__name__, title="flowmorrow", update_title=None)
     app.flowmorrow_database = database
     app.flowmorrow_sync = manager
     start, end = database.default_range()
     app.layout = html.Div([
         html.Header([
             html.H1([
-                "Flowmorrow",
+                html.Img(src=app.get_asset_url("logo.svg"), className="app-logo", alt=""),
+                "flowmorrow",
                 html.Span(f"v{__version__.removesuffix('.0')}", className="app-version",
                           title=f"Version {__version__}"),
             ], className="app-name"),
             html.Div([
-                html.Span("⟳", className="activity-icon", **{"aria-hidden": "true"}),
+                html.Span(className="activity-icon", **{"aria-hidden": "true"}),
                 html.Span("Idle", id="activity-label", className="visually-hidden"),
             ], id="global-activity", className="global-activity", role="status",
                 title="Idle", **{"aria-live": "polite", "data-active": "false",

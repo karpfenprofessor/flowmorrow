@@ -42,6 +42,15 @@ class ActivityBrowserTests(unittest.TestCase):
                         expect(page.locator("#sync-status")).to_contain_text(
                             "No measurements downloaded", timeout=20000)
                         expect(indicator).to_have_attribute("data-active", "false")
+                        self.assertEqual(page.title(), "flowmorrow")
+                        expect(page.locator("h1")).to_contain_text("flowmorrow")
+                        icon = indicator.locator(".activity-icon")
+                        self.assertEqual(icon.evaluate(
+                            "el => getComputedStyle(el, '::after').animationName"), "none")
+                        curve_response = page.request.get(
+                            f"http://127.0.0.1:{server.server_port}/assets/curve.svg")
+                        self.assertTrue(curve_response.ok)
+                        self.assertIn("<path", curve_response.text())
 
                         # Hold two real fetches to verify overlap and error cleanup.
                         held = []
@@ -73,14 +82,26 @@ class ActivityBrowserTests(unittest.TestCase):
                         try:
                             expect(indicator).to_have_attribute("data-busy", "true", timeout=10000)
                             expect(indicator).to_have_attribute("data-active", "true")
-                            self.assertEqual(indicator.locator(".activity-icon").evaluate(
-                                "el => getComputedStyle(el).animationName"), "activity-spin")
+                            expect(page.locator("#activity-label")).to_have_text("Loading")
+                            self.assertEqual(icon.evaluate(
+                                "el => getComputedStyle(el, '::after').animationName"), "activity-draw")
+                            first_clip = icon.evaluate(
+                                "el => getComputedStyle(el, '::after').clipPath")
+                            page.wait_for_timeout(250)
+                            self.assertNotEqual(first_clip, icon.evaluate(
+                                "el => getComputedStyle(el, '::after').clipPath"))
                             page.emulate_media(reduced_motion="reduce")
-                            self.assertEqual(indicator.locator(".activity-icon").evaluate(
-                                "el => getComputedStyle(el).animationName"), "none")
+                            self.assertEqual(icon.evaluate(
+                                "el => getComputedStyle(el, '::after').animationName"), "none")
+                            self.assertEqual(icon.evaluate(
+                                "el => getComputedStyle(el, '::after').clipPath"), "none")
                         finally:
                             manager.guard.release()
                         expect(indicator).to_have_attribute("data-active", "false", timeout=10000)
+                        expect(page.locator("#activity-label")).to_have_text("Idle")
+                        page.emulate_media(reduced_motion="no-preference")
+                        self.assertEqual(icon.evaluate(
+                            "el => getComputedStyle(el, '::after').animationName"), "none")
                         for width in (1500, 900, 390):
                             page.set_viewport_size({"width": width, "height": 1000})
                             box = indicator.bounding_box()

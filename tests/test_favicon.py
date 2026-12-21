@@ -4,12 +4,34 @@ import struct
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 
 from flowmorrow.app import create_app
 from flowmorrow.storage.database import Database
 
 
 class FaviconTests(unittest.TestCase):
+    def test_activity_curve_is_served_with_centered_zoom(self):
+        with TemporaryDirectory() as directory:
+            database = Database(directory)
+            try:
+                app = create_app(database)
+                response = app.server.test_client().get("/assets/curve.svg")
+                try:
+                    self.assertEqual(response.status_code, 200)
+                    svg = ElementTree.fromstring(response.data)
+                    self.assertEqual(svg.attrib["viewBox"], "0 0 64 64")
+                    curve = svg.find("{http://www.w3.org/2000/svg}path")
+                    self.assertIsNotNone(curve)
+                    self.assertEqual(
+                        curve.attrib["transform"],
+                        "translate(32 32) scale(1.5) translate(-32 -32)",
+                    )
+                finally:
+                    response.close()
+            finally:
+                database.close()
+
     def test_app_serves_custom_favicon(self):
         with TemporaryDirectory() as directory:
             database = Database(directory)
@@ -19,6 +41,7 @@ class FaviconTests(unittest.TestCase):
                 page = client.get("/").get_data(as_text=True)
                 self.assertIn('rel="icon"', page)
                 self.assertIn("/assets/favicon.ico", page)
+                self.assertIn("<title>flowmorrow</title>", page)
 
                 response = client.get("/assets/favicon.ico")
                 self.assertEqual(response.status_code, 200)

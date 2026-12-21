@@ -38,7 +38,14 @@ class AppLayoutTests(unittest.TestCase):
         title, indicator, selector = header.children
         (dropdown,) = selector.children
 
-        self.assertEqual(title.children[0], "Flowmorrow")
+        logo, name, version = title.children
+        self.assertEqual(logo.className, "app-logo")
+        self.assertEqual(logo.src, "/assets/logo.svg")
+        self.assertEqual(logo.alt, "")
+        self.assertEqual(name, "flowmorrow")
+        self.assertEqual(version.className, "app-version")
+        self.assertEqual(app.title, "flowmorrow")
+        self.assertIsNone(app.config.update_title)
         self.assertEqual(dropdown.id, "river-selector")
         self.assertEqual(dropdown.options[0]["value"], "gail")
         self.assertEqual(dropdown.options[1], {"label": "Isel", "value": "isel"})
@@ -53,6 +60,10 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(props["data-busy"], "false")
         self.assertEqual(props["role"], "status")
         self.assertEqual(props["aria-live"], "polite")
+        icon = indicator.children[0]
+        self.assertEqual(icon.className, "activity-icon")
+        self.assertEqual(icon.to_plotly_json()["props"]["aria-hidden"], "true")
+        self.assertIsNone(icon.children)
         self.assertEqual(find(indicator, "activity-label").children, "Idle")
 
     def test_global_activity_tracks_worker_even_for_another_river(self):
@@ -73,7 +84,7 @@ class AppLayoutTests(unittest.TestCase):
             app = self.app()
 
         title = app.layout.children[0].children[0]
-        version = title.children[1]
+        version = title.children[2]
         self.assertEqual(version.children, "v0.1")
         self.assertEqual(version.className, "app-version")
         self.assertEqual(version.title, "Version 0.1.0")
@@ -83,7 +94,7 @@ class AppLayoutTests(unittest.TestCase):
             app = self.app()
 
         title = app.layout.children[0].children[0]
-        self.assertEqual(title.children[1].children, "v0.2.1")
+        self.assertEqual(title.children[2].children, "v0.2.1")
 
     def test_app_serves_layout(self):
         app = self.app()

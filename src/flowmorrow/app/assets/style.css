@@ -39,6 +39,13 @@ body {
     letter-spacing: -0.5px;
 }
 
+.app-logo {
+    width: auto;
+    height: 22px;
+    align-self: center;
+    flex: none;
+}
+
 .app-version {
     color: #647687;
     font-size: 13px;
@@ -57,17 +64,36 @@ body {
 }
 
 .activity-icon {
+    position: relative;
     display: block;
-    font-size: 28px;
-    line-height: 1;
+    width: 32px;
+    height: 32px;
+}
+
+.activity-icon::before,
+.activity-icon::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: currentColor;
+    -webkit-mask: url("curve.svg") center / contain no-repeat;
+    mask: url("curve.svg") center / contain no-repeat;
+}
+
+.activity-icon::before {
+    opacity: .2;
 }
 
 .global-activity[data-active="true"] { color: #087f8c; }
-.global-activity[data-active="true"] .activity-icon {
-    animation: activity-spin 1s linear infinite;
+.global-activity[data-active="true"] .activity-icon::after {
+    animation: activity-draw 1.6s linear infinite;
 }
 
-@keyframes activity-spin { to { transform: rotate(360deg); } }
+@keyframes activity-draw {
+    0% { clip-path: inset(0 100% 0 0); opacity: 1; }
+    75%, 90% { clip-path: inset(0); opacity: 1; }
+    100% { clip-path: inset(0); opacity: 0; }
+}
 
 .visually-hidden {
     position: absolute;
@@ -88,7 +114,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .global-activity[data-active="true"] .activity-icon { animation: none; }
+    .global-activity[data-active="true"] .activity-icon::after { animation: none; }
 }
 
 .river-selector {
