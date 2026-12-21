@@ -2,7 +2,7 @@
 
 from dash import Input, Output, State, ctx, dash_table, dcc, html, no_update
 
-from flowmorrow.app.views import PARAMETERS
+from flowmorrow.app.views import PARAMETERS, prepared_chart
 from flowmorrow.preparation import PreparationManager, STEPS, common_range
 from flowmorrow.rivers import get_river
 
@@ -30,8 +30,8 @@ def layout():
         ], className="prep-heading"),
         html.Section([
             html.Div([
-                html.Span("01", className="prep-section-number"),
-                html.Div([html.H3("Select measurements"),
+                html.Span("1", className="prep-section-number"),
+                html.Div([html.H3("Measurements"),
                           html.P("Daily measurements from stations checked in Historical Measurements. "
                                  "Use the category filters to narrow the list; filtering does not "
                                  "uncheck selected rows.", className="muted")]),
@@ -96,8 +96,8 @@ def layout():
         html.Div([
             html.Section([
                 html.Div([
-                    html.Span("02", className="prep-section-number"),
-                    html.Div([html.H3("Run preparation"),
+                    html.Span("2", className="prep-section-number"),
+                    html.Div([html.H3("Preparation"),
                               html.P("One shared calendar. No filling or interpolation.",
                                      className="muted")]),
                 ], className="prep-section-heading"),
@@ -118,14 +118,49 @@ def layout():
                 ], className="prep-events"),
             ], className="panel prep-runner"),
             html.Section([
-                html.Div("CURRENT DATASET", className="prep-eyebrow"),
-                html.H3("Saved preparation"),
+                html.Div([
+                    html.Span("3", className="prep-section-number"),
+                    html.Div([html.H3("Current dataset"),
+                              html.P("Saved preparation for the selected river.",
+                                     className="muted")]),
+                ], className="prep-section-heading"),
                 html.Div(id="preparation-result", children=saved_view(None)),
                 html.P("A successful run replaces only this river’s preparation. Original "
                        "measurements stay untouched. Failed runs keep the previous dataset.",
                        className="muted"),
             ], className="panel prep-saved"),
         ], className="prep-workspace"),
+        html.Section([
+            html.Div([
+                html.Span("4", className="prep-section-number"),
+                html.Div([html.H3("Chart viewer"),
+                          html.P("View saved prepared measurements. Select weather stations for "
+                                 "the left Y-axis and water stations for the right Y-axis. "
+                                 "Dates are shown on the X-axis.", className="muted")]),
+            ], className="prep-section-heading"),
+            html.Div([
+                html.Div([
+                    html.Label(f"{side.capitalize()} Y-axis · {kind.capitalize()} stations",
+                               htmlFor=f"preparation-chart-{side}"),
+                    dcc.Dropdown(id=f"preparation-chart-{side}", options=[], value=[],
+                                 multi=True, placeholder=f"Choose prepared {kind} stations"),
+                ]) for side, kind in (("left", "weather"), ("right", "water"))
+            ] + [
+                html.Div([
+                    html.Label("Date range (inclusive)"),
+                    dcc.DatePickerRange(id="preparation-chart-dates",
+                                        display_format="YYYY-MM-DD"),
+                ]),
+            ], className="chart-controls"),
+            html.P(id="preparation-chart-coverage", className="muted"),
+            dcc.Graph(id="preparation-chart", figure=prepared_chart([], [], [], None, None)),
+            html.P("Only saved prepared values are plotted; source downloads and input selections "
+                   "do not change this snapshot. Missing values remain gaps, without interpolation. "
+                   "All prepared measurements for selected stations are shown. Each axis uses "
+                   "one shared scale; measurements with different units share that scale.",
+                   className="muted"),
+        ], className="panel"),
+        dcc.Store(id="preparation-chart-context"),
         dcc.Store(id="preparation-request"),
         dcc.Interval(id="preparation-poll", interval=400, n_intervals=0, disabled=True),
     ], className="preparation-panel")
@@ -228,9 +263,108 @@ def saved_view(summary):
     ]
 
 
+def chart_station_options(measurements, kind):
+    stations = {}
+    for row in measurements:
+        if row["kind"] != kind:
+            continue
+        station = stations.setdefault(row["station_id"], {
+            "name": row["station_name"], "measurements": [],
+        })
+        title = PARAMETERS.get(row["parameter"], (row["parameter"], ""))[0]
+        station["measurements"].append(f"{title} ({row['unit']})")
+    return [{
+        "label": f"{station['name']} · {sid} · " + ", ".join(station["measurements"]),
+        "value": sid,
+    } for sid, station in stations.items()]
+
+
 def register_callbacks(app, database):
     manager = PreparationManager(database)
     app.flowmorrow_preparation = manager
+    saved_summaries = {}
+
+    def saved_summary(river, snapshot):
+        if snapshot["busy"]:
+            return saved_summaries.get(river, snapshot["saved"])
+        summary = database.prepared_summary(river)
+        saved_summaries[river] = summary
+        return summary
+
+    @app.callback(
+        Output("preparation-chart-context", "data"),
+        Output("preparation-chart-left", "options"),
+        Output("preparation-chart-right", "options"),
+        Output("preparation-chart-left", "value"),
+        Output("preparation-chart-right", "value"),
+        Output("preparation-chart-dates", "start_date"),
+        Output("preparation-chart-dates", "end_date"),
+        Output("preparation-chart-dates", "min_date_allowed"),
+        Output("preparation-chart-dates", "max_date_allowed"),
+        Output("preparation-chart-coverage", "children"),
+        Input("river-selector", "value"), Input("preparation-request", "data"),
+        Input("preparation-poll", "n_intervals"),
+        Input("main-tabs", "value"), Input("model-tabs", "value"),
+        State("preparation-chart-context", "data"),
+        State("preparation-chart-left", "value"),
+        State("preparation-chart-right", "value"),
+    )
+    def refresh_chart_controls(river, _request, _tick, _main_tab, _model_tab,
+                               previous, left, right):
+        snapshot = manager.snapshot(river)
+        # The database is authoritative, including preparations saved after app startup.
+        # During a run use the cache so progress never waits on the worker's DB lock.
+        summary = saved_summary(river, snapshot)
+        context = {"river": river, "run_id": summary["run_id"] if summary else None}
+        if context == previous and ctx.triggered_id not in ("main-tabs", "model-tabs"):
+            return (no_update,) * 10
+        measurements = summary["measurements"] if summary else []
+        left_options = chart_station_options(measurements, "weather")
+        right_options = chart_station_options(measurements, "water")
+        weather_ids = {option["value"] for option in left_options}
+        water_ids = {option["value"] for option in right_options}
+        same_river = previous and previous["river"] == river
+        left = [sid for sid in left or [] if sid in weather_ids] if same_river else []
+        right = [sid for sid in right or [] if sid in water_ids] if same_river else []
+        start, end = (summary["first_day"], summary["last_day"]) if summary else (None, None)
+        label = (f"Saved prepared range: {start} → {end} · "
+                 f"{summary['measurement_count']} measurements."
+                 if summary else "No prepared dataset yet. Select inputs and run preparation.")
+        return context, left_options, right_options, left, right, start, end, start, end, label
+
+    @app.callback(
+        Output("preparation-chart", "figure"),
+        Input("preparation-chart-context", "data"),
+        Input("preparation-chart-left", "value"), Input("preparation-chart-right", "value"),
+        Input("preparation-chart-dates", "start_date"),
+        Input("preparation-chart-dates", "end_date"),
+        Input("river-selector", "value"), Input("preparation-poll", "n_intervals"),
+    )
+    def update_prepared_chart(context, left, right, start, end, river, _tick):
+        message = None
+        revision = f"{river}:{context.get('run_id') if context else ''}"
+        if manager.busy:
+            # The worker holds the database lock; never block progress polling on a read.
+            message = "Preparation is running. The saved chart will refresh when it finishes."
+        else:
+            summary = database.prepared_summary(river)
+            if not summary:
+                message = "No prepared dataset yet. Select inputs and run preparation."
+            elif not context or context["river"] != river:
+                message = "Loading saved prepared measurements for this river."
+            elif not start or not end or start > end:
+                message = "Choose a valid inclusive date range."
+            else:
+                measurements = summary["measurements"]
+                left = [row["series_id"] for row in measurements
+                        if row["kind"] == "weather" and row["station_id"] in (left or [])]
+                right = [row["series_id"] for row in measurements
+                         if row["kind"] == "water" and row["station_id"] in (right or [])]
+                rows = database.prepared_chart_series(
+                    sorted(set(left + right)), start, end, river)
+                revision = f"{river}:{summary['run_id']}"
+                return prepared_chart(rows, left, right, start, end, revision)
+        return prepared_chart([], [], [], start, end, revision, message)
 
     @app.callback(
         Output("preparation-measurements", "data"),
@@ -312,7 +446,8 @@ def register_callbacks(app, database):
             for event in run["events"]] if run else "No run started yet."
         return (
             snapshot["busy"] or not ids, preview, step_cards(run), progress, status,
-            saved_view(snapshot["saved"]), events, not snapshot["busy"],
+            saved_view(saved_summary(river, snapshot)),
+            events, not snapshot["busy"],
             ("" if rows else "No measurements match the selected categories." if all_rows else
              "No daily measurements yet. Check stations in Historical Measurements "
              "and download their data to see coverage."),

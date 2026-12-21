@@ -114,7 +114,6 @@ button.prep-start:disabled { cursor: not-allowed; }
 .prep-event { display: flex; gap: 12px; padding: 5px 0; overflow-wrap: anywhere; }
 .prep-event time { color: #8b9aa5; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .prep-event--failed { color: #b43e32; }
-.prep-saved h3 { margin: 9px 0 20px; }
 .prep-empty { border: 1px dashed #dbe5e9; border-radius: 10px; padding: 28px 20px; }
 .prep-empty-title { font-size: 16px; font-weight: 600; }
 .prep-empty p { margin-bottom: 0; }

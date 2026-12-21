@@ -122,3 +122,47 @@ def chart(rows, parameter, start, end):
                            "No stored values for the current selection and date range.",
                            x=0.5, y=0.5, xref="paper", yref="paper", showarrow=False)
     return fig
+
+
+def prepared_chart(rows, left, right, start, end, revision="", empty_message=None):
+    """Plot the aligned snapshot as stored, including explicit null gaps."""
+    fig = go.Figure()
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["series_id"]].append(row)
+    axis_units = {"y": [], "y2": []}
+    for axis, selected in (("y", left or []), ("y2", right or [])):
+        for sid in selected:
+            values = groups.get(sid, [])
+            if not values:
+                continue
+            meta = values[0]
+            title = PARAMETERS.get(meta["parameter"], (meta["parameter"], ""))[0]
+            if meta["unit"] not in axis_units[axis]:
+                axis_units[axis].append(meta["unit"])
+            fig.add_trace(go.Scatter(
+                x=[row["day"] for row in values], y=[row["value"] for row in values],
+                mode="lines", yaxis=axis, connectgaps=False,
+                name=f"{meta['station_name']} · {title} ({meta['unit']})"
+                     + f" · {'left' if axis == 'y' else 'right'}",
+                hovertemplate="%{x|%Y-%m-%d}<br>%{y} " + meta["unit"]
+                              + "<extra>%{fullData.name}</extra>",
+            ))
+    fig.update_layout(
+        title="Prepared measurements", xaxis_title="Published observation date",
+        xaxis={"type": "date", "range": [start, end], "autorange": False}
+              if start and end else {"type": "date"},
+        yaxis={"title": " / ".join(axis_units["y"]) or "Left axis"},
+        yaxis2={"title": " / ".join(axis_units["y2"]) or "Right axis",
+                "overlaying": "y", "side": "right", "showgrid": False},
+        height=440, template="plotly_white", margin={"l": 55, "r": 65, "t": 55, "b": 55},
+        legend={"orientation": "h", "y": -0.25},
+        uirevision=f"{revision}:{start}:{end}",
+    )
+    if not fig.data:
+        fig.add_annotation(
+            text=empty_message or "Select prepared measurements for either axis.<br>"
+                 "No prepared values for the current selection and date range.",
+            x=0.5, y=0.5, xref="paper", yref="paper", showarrow=False,
+        )
+    return fig
