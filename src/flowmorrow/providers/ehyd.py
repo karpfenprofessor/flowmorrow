@@ -12,15 +12,14 @@ from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 from shapely import make_valid
 
+from flowmorrow.rivers import get_river
+
 
 SERVICES = "https://ehyd.gv.at/services"
 STATIONS = (
     "https://gis.lfrz.gv.at/api/geodata/i000501/ogc/features/v1/"
     "collections/i000501:messstellen_owf/items"
 )
-# Terminal Gail waterbody's total Austrian catchment, including nested tributaries.
-# NGP 2021, CC BY 4.0: BMLUK / Umweltbundesamt.
-BASIN_ID = "901870010"
 BASIN_WFS = (
     "https://haleconnect.com/ows/services/"
     "org.709.6684bab2-4804-436c-ac1d-4a86a857d2b2_wfs"
@@ -139,7 +138,7 @@ def basin_geometry(body: bytes):
                 ring(interior) for interior in patch.findall(f"{GML}interior")
             ]))
     if not polygons:
-        raise ValueError("Official Gail catchment geometry is unavailable")
+        raise ValueError("Official catchment geometry is unavailable")
     geometry = make_valid(unary_union([make_valid(p) for p in polygons]))
     if geometry.is_empty or not geometry.is_valid:
         raise ValueError("Invalid catchment geometry")
@@ -161,14 +160,15 @@ class EhydClient:
         response.raise_for_status()
         return response
 
-    def discover(self):
+    def discover(self, river="gail"):
+        config = get_river(river)
         filter_xml = (
             '<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" '
             'xmlns:hy-p="http://inspire.ec.europa.eu/schemas/hy-p/4.0" '
             'xmlns:hy="http://inspire.ec.europa.eu/schemas/hy/4.0">'
             '<fes:PropertyIsEqualTo><fes:ValueReference>'
             'hy-p:hydroId/hy:HydroIdentifier/hy:localId'
-            '</fes:ValueReference><fes:Literal>' + BASIN_ID +
+            '</fes:ValueReference><fes:Literal>' + config.basin_id +
             '</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>'
         )
         basin = basin_geometry(self.get(BASIN_WFS, params={
@@ -195,7 +195,7 @@ class EhydClient:
                     "id": str(p["hzbnr"]), "name": p["name"],
                     "watercourse": p.get("gewaesser", ""),
                     "lon": lon, "lat": lat, "closed": p.get("aufgelassen") is not None,
-                    "metadata": p, "basin_id": BASIN_ID,
+                    "metadata": p,
                 })
             offset += len(features)
             total = page.get("numberMatched")
@@ -204,7 +204,7 @@ class EhydClient:
             if total is None and len(features) < 1000:
                 break
         if not stations:
-            raise ValueError("Discovery returned no Gail stations; existing data preserved")
+            raise ValueError(f"Discovery returned no {config.label} stations; existing data preserved")
         return stations
 
     def series(self, station_id):

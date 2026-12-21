@@ -9,6 +9,7 @@ from uuid import uuid4
 from flowmorrow.formatting import measurement_label
 from flowmorrow.providers.ehyd import EhydClient, SERVICES, parse_csv
 from flowmorrow.storage.database import now
+from flowmorrow.rivers import get_river
 
 
 class SyncManager:
@@ -21,51 +22,51 @@ class SyncManager:
     def busy(self):
         return self.guard.locked()
 
-    def start_discovery(self, automatic=False):
-        return self._begin_discovery(background=True, automatic=automatic)
+    def start_discovery(self, river="gail", automatic=False):
+        return self._begin_discovery(river, background=True, automatic=automatic)
 
-    def discover_now(self):
-        return self._begin_discovery(background=False)
+    def discover_now(self, river="gail"):
+        return self._begin_discovery(river, background=False)
 
     def reload_stations(self, river, background=True):
-        # Reject unsupported rivers before any destructive operation.
-        if river != "gail":
-            raise ValueError("Only the Gail catchment is currently supported")
-        return self._begin_discovery(background=background, reset=True)
+        return self._begin_discovery(river, background=background, reset=True)
 
-    def _begin_discovery(self, background, automatic=False, reset=False):
+    def _begin_discovery(self, river, background, automatic=False, reset=False):
+        config = get_river(river)
         if not self.guard.acquire(blocking=False):
             return False
         try:
             db = self.database
             if reset:
-                db.reset_catchment()
-            if automatic and (db.query("SELECT id FROM stations LIMIT 1")
-                              or db.query("SELECT id FROM discovery_runs LIMIT 1")):
+                db.reset_catchment(river)
+            if automatic and (db.query("SELECT station_id FROM river_stations WHERE river_id=? LIMIT 1", [river])
+                              or db.query("SELECT id FROM discovery_runs WHERE river_id=? LIMIT 1", [river])):
                 self.guard.release()
                 return False
             run_id = uuid4().hex
-            db.execute("INSERT INTO discovery_runs VALUES (?, ?, NULL, 'running', ?)",
-                       [run_id, now(), "Discovering Gail catchment stations…"])
+            db.execute("""INSERT INTO discovery_runs
+                       (id, started_at, finished_at, status, message, river_id)
+                       VALUES (?, ?, NULL, 'running', ?, ?)""",
+                       [run_id, now(), f"Discovering {config.label} catchment stations…", river])
             if reset:
-                db.log_discovery(run_id, "Cleared previous data, CSVs, station selections and logs.")
-            db.log_discovery(run_id, "Querying available stations in the Gail catchment area…")
+                db.log_discovery(run_id, "Reset discovered memberships, selections and discovery logs; shared data retained.")
+            db.log_discovery(run_id, f"Querying available stations in the {config.label} catchment area…")
             if background:
-                Thread(target=self._discover, args=(run_id,), daemon=True).start()
+                Thread(target=self._discover, args=(run_id, river), daemon=True).start()
         except BaseException:
             self.guard.release()
             raise
         if not background:
-            self._discover(run_id)
+            self._discover(run_id, river)
         return True
 
-    def _discover(self, run_id):
+    def _discover(self, run_id, river):
         db = self.database
         client = None
         try:
             client = self.client_factory()
-            stations = client.discover()
-            db.save_stations(stations)
+            stations = client.discover(river)
+            db.save_stations(stations, river)
             db.log_discovery(run_id, f"Found {len(stations)} stations in the catchment area.")
             errors = []
             for index, station in enumerate(stations, 1):
@@ -104,52 +105,56 @@ class SyncManager:
                 finally:
                     self.guard.release()
 
-    def apply_selection(self, station_ids):
+    def apply_selection(self, station_ids, river="gail"):
+        get_river(river)
         if not self.guard.acquire(blocking=False):
             raise RuntimeError("Wait for the current discovery or sync to finish")
         try:
-            return self.database.apply_selection(station_ids)
+            return self.database.apply_selection(station_ids, river)
         finally:
             self.guard.release()
 
-    def clear_data(self):
+    def clear_data(self, river="gail"):
+        get_river(river)
         if not self.guard.acquire(blocking=False):
             raise RuntimeError("Wait for the current discovery or sync to finish")
         try:
-            self.database.clear_measurements()
+            return self.database.clear_measurements(river)
         finally:
             self.guard.release()
 
-    def start(self):
+    def start(self, river="gail"):
+        get_river(river)
         if not self.guard.acquire(blocking=False):
             return False
         try:
-            run_id = self.database.start_run()
-            Thread(target=self._run, args=(run_id,), daemon=True).start()
+            run_id = self.database.start_run(river)
+            Thread(target=self._run, args=(run_id, river), daemon=True).start()
         except BaseException:
             self.guard.release()
             raise
         return True
 
-    def sync_now(self):
+    def sync_now(self, river="gail"):
         """Synchronous entry point for diagnostics/tests, with the same guard."""
+        get_river(river)
         if not self.guard.acquire(blocking=False):
             return False
         try:
-            run_id = self.database.start_run()
+            run_id = self.database.start_run(river)
         except BaseException:
             self.guard.release()
             raise
-        self._run(run_id)
+        self._run(run_id, river)
         return True
 
-    def _run(self, run_id):
+    def _run(self, run_id, river):
         db = self.database
         client = None
         failures = 0
         successes = 0
         try:
-            stations = db.selected_stations()
+            stations = db.selected_stations(river)
             if stations:
                 client = self.client_factory()
             for index, station in enumerate(stations, 1):

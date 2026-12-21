@@ -18,7 +18,7 @@ def preview_app(directory):
     manager.discover_now()
     manager.apply_selection(["1"])
     db.execute("""
-        INSERT INTO sync_runs VALUES
+        INSERT INTO sync_runs (id, started_at, finished_at, status, message) VALUES
         ('preview-interrupted', '2026-12-19T08:30:00+00:00',
          '2026-12-19T08:30:12+00:00', 'interrupted', 'Application stopped before sync completed'),
         ('preview-failed', '2026-12-19T09:00:00+00:00',
@@ -34,8 +34,8 @@ def preview_app(directory):
     client.fail = False
     manager.sync_now()
     # Keep map display offline too; no external basemap requests in the preview.
-    def offline_map(stations, selected):
-        figure = station_map(stations, selected)
+    def offline_map(stations, selected, river="gail"):
+        figure = station_map(stations, selected, river)
         figure.update_layout(map_style="white-bg")
         return figure
 
