@@ -82,7 +82,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                 "sync history. The station list and saved selections are kept. "
                                 "Confirmation is required. This action is unavailable during a download.",
                             ]),
-                            html.P("Open the Sync log below for download progress and errors."),
                         ], className="action-help"),
                         html.Div(id="selection-status", role="status"),
                         dash_table.DataTable(
@@ -159,8 +158,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                 html.Label("Date range (inclusive)"),
                                 dcc.DatePickerRange(id="chart-dates", start_date=start,
                                                     end_date=end, display_format="YYYY-MM-DD"),
-                                html.Button("Latest 365 days", id="latest-range", n_clicks=0,
-                                            className="secondary"),
                             ]),
                         ], className="chart-controls"),
                         html.P(id="coverage-label", className="muted"),
@@ -349,8 +346,8 @@ def create_app(database=None, sync_manager=None) -> Dash:
         return station_map(stations, selected or [])
 
     @app.callback(Output("chart-dates", "start_date"), Output("chart-dates", "end_date"),
-                  Input("latest-discharge-date", "data"), Input("latest-range", "n_clicks"))
-    def latest_range(latest, _clicks):
+                  Input("latest-discharge-date", "data"))
+    def latest_range(latest):
         if not latest:
             return None, None
         return (date.fromisoformat(latest) - timedelta(days=364)).isoformat(), latest
