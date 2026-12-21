@@ -113,12 +113,45 @@ class AppLayoutTests(unittest.TestCase):
         station_panel = main.children[1]
         paragraphs = [child for child in station_panel.children if child.__class__.__name__ == "P"]
         self.assertEqual(len(paragraphs), 1)
-        self.assertIn("Check stations to select them", paragraphs[0].children)
-        self.assertIn("Choices are saved automatically", paragraphs[0].children)
-        self.assertIn("Officially closed stations", paragraphs[0].children)
+        self.assertIn("Check stations to include them", paragraphs[0].children)
+        self.assertIn("Your selections are saved automatically", paragraphs[0].children)
+        self.assertIn("Closed stations may still offer historical measurements", paragraphs[0].children)
+        self.assertIn("checking a station does not start a download", paragraphs[0].children)
+        self.assertIn("before changing selections", paragraphs[0].children)
         self.assertEqual(paragraphs[0].className, main.children[0].children[0].className)
         self.assertIs(station_panel.children[1], paragraphs[0])
         self.assertIsNotNone(find(station_panel.children[2], "sync-button"))
+
+    def test_action_labels_and_help_explain_download_and_deletion(self):
+        app = self.app()
+        self.assertEqual(find(app.layout, "sync-button").children, "Check for New Station Data")
+        self.assertEqual(find(app.layout, "clear-data").children, "Clear Data")
+        self.assertIsNone(find(app.layout, "action-status"))
+        layout = app.server.test_client().get("/_dash-layout").get_data(as_text=True)
+        for text in ("This does not search for additional stations",
+                     "The station list and saved selections are kept",
+                     "Deleted data is not restored if discovery fails",
+                     "Colours do not indicate station health",
+                     "different reference elevations"):
+            self.assertIn(text, layout)
+
+    def test_table_header_tooltips_explain_coverage_and_sync_time(self):
+        table = find(self.app().layout, "sync-stations-table")
+        self.assertIn("Gaps may exist", table.tooltip_header["coverage"])
+        self.assertIn("not the date of the latest measurement", table.tooltip_header["last_success"])
+        self.assertIn("eHYD", table.tooltip_header["id"])
+        self.assertIsNone(table.tooltip_duration)
+
+    def test_refresh_keeps_checkboxes_visible_and_locks_clear_data_while_busy(self):
+        app = self.app()
+        callback = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
+                        if "sync-details.children" in key)
+        with patch.object(type(app.flowmorrow_sync), "busy", new_callable=unittest.mock.PropertyMock,
+                          return_value=True):
+            result = callback(0, None, [], None, None, 0)
+        self.assertTrue(result[8])
+        self.assertEqual(find(app.layout, "sync-stations-table").row_selectable, "multi")
+        self.assertFalse(any("row_selectable" in key for key in app.callback_map))
 
     def test_successful_selection_save_is_silent_but_errors_are_reported(self):
         app = self.app()

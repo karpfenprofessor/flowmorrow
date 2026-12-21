@@ -44,7 +44,7 @@ on the next reload.
 
 Every station initially starts **unchecked for syncing**. Check the desired
 stations in **Stations in the Catchment area**; choices save automatically.
-Selections persist across restarts. Then click **Sync measurements** to download
+Selections persist across restarts. Then click **Check for New Station Data** to download
 the full history for selected, catalogue-available stations only. Measurement
 sync does not rediscover the catchment or add stations.
 
