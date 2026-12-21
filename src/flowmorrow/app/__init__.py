@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from uuid import uuid4
 
-from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_update, set_props
+from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_update
 
 from flowmorrow import __version__
 from flowmorrow.app.history import duration, history_view
@@ -76,22 +76,15 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                 className="reload-description"),
                         html.Div([
                             html.Button("Check for New Station Data", id="sync-button", n_clicks=0),
-                            html.Button("Clear Data", id="clear-data", n_clicks=0,
-                                        className="danger"),
                         ], className="button-row"),
                         html.Div([
                             html.P([
                                 html.Strong("Check for New Station Data: "),
                                 "download available measurements for checked stations. The first check "
                                 "imports their available history; later checks add new measurements and "
-                                "update revised values. This does not search for additional stations.",
-                            ]),
-                            html.P([
-                                html.Strong("Clear Data: "),
-                                "delete measurements and CSVs for stations exclusive to this river, "
-                                "and this river's sync history. Shared measurements are retained. "
-                                "The station list and saved selections are kept. "
-                                "Confirmation is required. This action is unavailable during a download.",
+                                "update revised values while retaining dates absent from later downloads. "
+                                "Shared station data is updated through either river. "
+                                "This does not search for additional stations.",
                             ]),
                         ], className="action-help"),
                         html.Div(id="action-status", role="status"),
@@ -105,8 +98,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                 {"name": "Official status", "id": "official_status"},
                                 {"name": "Catalogue", "id": "catalogue"},
                                 {"name": "Available measurements", "id": "measurements"},
-                                {"name": "Stored discharge coverage", "id": "coverage"},
-                                {"name": "Stored rows", "id": "stored_rows", "type": "numeric"},
                                 {"name": "Last successful sync (UTC)", "id": "last_success"},
                             ],
                             data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
@@ -117,8 +108,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                 "catalogue": "Whether the station has an available eHYD catalogue entry.",
                                 "measurements": "Measurement types found during station discovery; "
                                                 "these may not have been downloaded yet.",
-                                "coverage": "Earliest and latest stored discharge dates. Gaps may exist.",
-                                "stored_rows": "Number of stored observations across all measurement types.",
                                 "last_success": "When the last successful download finished (UTC), "
                                                 "not the date of the latest measurement.",
                             },
@@ -215,11 +204,11 @@ def create_app(database=None, sync_manager=None) -> Dash:
         Output("action-status", "children"),
         Input("river-selector", "value"), Input("refresh-stations", "n_clicks"),
         Input("sync-button", "n_clicks"),
-        Input("clear-data", "n_clicks"), Input("data-confirm", "submit_n_clicks"),
+        Input("data-confirm", "submit_n_clicks"),
         Input("data-confirm", "cancel_n_clicks"),
         State("pending-action", "data"),
     )
-    def actions(river, _refresh, _sync, _clear, _submit, _cancel, pending):
+    def actions(river, _refresh, _sync, _submit, _cancel, pending):
         trigger = ctx.triggered_id
         token = {"river": river, "token": uuid4().hex}
         try:
@@ -235,23 +224,10 @@ def create_app(database=None, sync_manager=None) -> Dash:
                         {"kind": "reload", "river": river}, "")
             elif trigger == "sync-button":
                 manager.start(river)
-                set_props("clear-data", {"disabled": manager.busy})
-            elif trigger == "clear-data":
-                return (no_update, True,
-                        f"Delete measurements and CSVs for stations exclusive to {config.label}, "
-                        "and its sync history? Measurements shared with other rivers, station metadata "
-                        "and selections will be retained.",
-                        {"kind": "clear", "river": river}, "")
             elif trigger == "data-confirm":
                 if ctx.triggered[0]["prop_id"].endswith("cancel_n_clicks") or not pending:
                     return no_update, False, "", None, ""
-                if pending["kind"] == "clear":
-                    result = manager.clear_data(pending["river"])
-                    label = get_river(pending["river"]).label
-                    return (token, False, "", None,
-                            f"{label}: cleared data for {result['cleared']} exclusive stations; "
-                            f"retained data for {result['shared_retained']} shared stations.")
-                elif pending["kind"] == "reload":
+                if pending["kind"] == "reload":
                     manager.reload_stations(pending["river"])
             else:
                 return (no_update,) * 5
@@ -265,7 +241,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
         Output("latest-discharge-date", "data"), Output("sync-history", "children"),
         Output("sync-details", "children"), Output("discovery-status", "children"),
         Output("refresh-stations", "disabled"),
-        Output("clear-data", "disabled"),
         Output("discovery-log", "children"), Output("discovery-log-panel", "open"),
         Output("discovery-log-panel", "hidden"),
         Output("discovery-log-panel", "key"),
@@ -351,7 +326,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         return (stations if changed else no_update,
                 status, busy or not database.selected_stations(river),
                 latest_date if latest_date != previous_latest else no_update,
-                history, details, discovery_status, busy, busy,
+                history, details, discovery_status, busy,
                 log,
                 True if open_log else no_update,
                 not bool(events),
@@ -372,8 +347,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
             "official_status": "Closed" if s["closed"] else "Active",
             "catalogue": "Available" if s["catalog_available"] else "Unavailable",
             "measurements": s["measurements"] or "None offered / not verified",
-            "coverage": f"{s['first_discharge'] or '—'} → {s['last_discharge'] or '—'}",
-            "stored_rows": s["stored_rows"], "last_success": s["last_success"] or "—",
+            "last_success": s["last_success"] or "—",
         } for s in stations]
         saved = sorted(f"{s['river_id']}:{s['id']}" for s in stations if s["sync_enabled"])
         ids = [row["id"] for row in rows]

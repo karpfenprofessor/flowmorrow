@@ -47,7 +47,7 @@ class SyncHistoryTests(unittest.TestCase):
         self.assertIsNotNone(find(panel, "sync-history-summary"))
         result = self.refresh(0, None, [], None, None, 0)
         self.assertIn("No sync history yet", text(result[4]))
-        self.assertIn("No syncs yet", text(result[14]))
+        self.assertIn("No syncs yet", text(result[13]))
         self.assertFalse(any("sync-history-panel.open" in key for key in self.app.callback_map))
 
     def test_sync_log_has_readable_measurements_download_range_and_duration(self):
@@ -92,22 +92,22 @@ class SyncHistoryTests(unittest.TestCase):
             self.assertIn(expected, body)
         card = result[4][1]
         self.assertFalse(card.open)
-        self.assertEqual(card.key, result[15]["runs"][0]["id"])
+        self.assertEqual(card.key, result[14]["runs"][0]["id"])
 
     def test_unchanged_poll_does_not_replace_history(self):
         self.sync()
         first = self.refresh(0, None, [], None, None, 0)
-        second = self.refresh(1, None, [], None, None, 0, json.loads(json.dumps(first[15])))
+        second = self.refresh(1, None, [], None, None, 0, json.loads(json.dumps(first[14])))
         self.assertIs(second[4], no_update)
+        self.assertIs(second[13], no_update)
         self.assertIs(second[14], no_update)
-        self.assertIs(second[15], no_update)
         self.client.fail = True
         self.manager.sync_now()
-        third = self.refresh(2, None, [], None, None, 0, first[15])
-        self.assertIn("Partial", text(third[14]))
+        third = self.refresh(2, None, [], None, None, 0, first[14])
+        self.assertIn("Partial", text(third[13]))
         self.assertIn("CSV not downloadable", text(third[4]))
         self.assertIn("1 failures", text(third[4]))
-        self.assertEqual(len(third[15]["runs"]), 2)
+        self.assertEqual(len(third[14]["runs"]), 2)
 
     def test_missing_metadata_and_incomplete_rows(self):
         run = dict(id="old", started_at="2026-12-21T12:00:00", finished_at=None,
@@ -134,10 +134,10 @@ class SyncHistoryTests(unittest.TestCase):
                             [run, f"2026-12-{n + 1:02}T12:00:00", f"2026-12-{n + 1:02}T12:01:00"])
             self.db.start_item(run, "1")
         result = self.refresh(0, None, [], None, None, 0)
-        self.assertEqual(len(result[15]["runs"]), 20)
-        self.assertEqual(len(result[15]["items"]), 20)
-        self.assertEqual(result[15]["runs"][0]["id"], "run-21")
-        self.assertNotIn("run-00", [i["run_id"] for i in result[15]["items"]])
+        self.assertEqual(len(result[14]["runs"]), 20)
+        self.assertEqual(len(result[14]["items"]), 20)
+        self.assertEqual(result[14]["runs"][0]["id"], "run-21")
+        self.assertNotIn("run-00", [i["run_id"] for i in result[14]["items"]])
 
     def test_duration_and_running_fallback(self):
         self.assertEqual(duration("2026-12-21T12:00:00", "2026-12-21T13:02:03"), "1h 2m 3s")

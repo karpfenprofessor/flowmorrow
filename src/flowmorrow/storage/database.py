@@ -5,7 +5,6 @@ from datetime import datetime, timezone, timedelta
 import json
 import os
 from pathlib import Path
-import re
 from threading import RLock
 from uuid import uuid4
 
@@ -185,7 +184,7 @@ class Database:
                                     "unit", "url", "filename")])
 
     def import_values(self, series, parsed, run_id, archive_path, checksum):
-        """Atomic replacement of this complete source snapshot; no old revisions."""
+        """Atomically merge new dates and corrections, retaining absent dates."""
         frame = pd.DataFrame(parsed.observations, columns=["day", "value"])
         with self.transaction() as con:
             con.register("incoming", frame)
@@ -197,10 +196,10 @@ class Database:
                     FROM incoming i LEFT JOIN observations o
                     ON o.series_id=? AND o.day=i.day
                 """, [series["id"]]).fetchone()
-                # Full successful snapshot is authoritative, including withdrawn dates.
-                con.execute("DELETE FROM observations WHERE series_id=?", [series["id"]])
                 con.execute("""
                     INSERT INTO observations SELECT ?, day, value, ? FROM incoming
+                    ON CONFLICT (series_id, day) DO UPDATE SET
+                        value=excluded.value, last_sync=excluded.last_sync
                 """, [series["id"], run_id])
                 con.execute("""
                     UPDATE series SET metadata=?, archive_path=?, checksum=?,
@@ -281,33 +280,6 @@ class Database:
             WHERE river_id=? AND sync_enabled ORDER BY station_id
         """, [river])]
 
-    def _archive_files(self, station_ids=None):
-        """Only target this application's generated CSVs, never arbitrary paths."""
-        pattern = re.compile(
-            r"(\d+)-(?:discharge|water_level|water_temperature)-(?:daily|monthly)-[a-f0-9]{64}\.csv"
-        )
-        return [path for path in self.archives.glob("*.csv")
-                if (match := pattern.fullmatch(path.name))
-                and (station_ids is None or match[1] in station_ids)]
-
-    @contextmanager
-    def _remove_archives(self, station_ids=None):
-        """Stage file removal so a database rollback can restore the CSVs."""
-        staged = []
-        try:
-            for path in self._archive_files(station_ids):
-                temporary = path.with_suffix(f".delete-{uuid4().hex}")
-                path.replace(temporary)
-                staged.append((path, temporary))
-            yield
-        except BaseException:
-            for path, temporary in reversed(staged):
-                temporary.replace(path)
-            raise
-        else:
-            for _, temporary in staged:
-                temporary.unlink(missing_ok=True)
-
     def apply_selection(self, station_ids, river="gail"):
         get_river(river)
         selected = set(station_ids)
@@ -340,31 +312,6 @@ class Database:
             con.execute("INSERT INTO discovery_events VALUES (?, ?, ?, ?)",
                         [uuid4().hex, run_id, now(), message])
             con.execute("UPDATE discovery_runs SET message=? WHERE id=?", [message, run_id])
-
-    def clear_measurements(self, river="gail"):
-        """Clear exclusively linked measurements, retaining shared station data."""
-        get_river(river)
-        with self.lock:
-            members = self.query("""
-                SELECT station_id, (SELECT count(*) FROM river_stations other
-                    WHERE other.station_id=rs.station_id) AS memberships
-                FROM river_stations rs WHERE river_id=?
-            """, [river])
-            exclusive = [s["station_id"] for s in members if s["memberships"] == 1]
-            with self._remove_archives(exclusive), self.transaction() as con:
-                for sid in exclusive:
-                    con.execute("""DELETE FROM observations WHERE series_id IN
-                                (SELECT id FROM series WHERE station_id=?)""", [sid])
-                    con.execute("""
-                        UPDATE series SET metadata=NULL, archive_path=NULL,
-                            checksum=NULL, last_success=NULL WHERE station_id=?
-                    """, [sid])
-                    con.execute("""UPDATE stations SET status=CASE WHEN catalog_available
-                                THEN 'unsynced' ELSE 'unavailable' END WHERE id=?""", [sid])
-                con.execute("""DELETE FROM sync_items WHERE run_id IN
-                            (SELECT id FROM sync_runs WHERE river_id=?)""", [river])
-                con.execute("DELETE FROM sync_runs WHERE river_id=?", [river])
-            return {"cleared": len(exclusive), "shared_retained": len(members) - len(exclusive)}
 
     def start_item(self, run_id, station_id, series=None):
         item_id = uuid4().hex

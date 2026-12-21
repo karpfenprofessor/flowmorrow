@@ -179,7 +179,6 @@ summary { cursor: pointer; margin: 20px 0 12px; }
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .action-help { margin-bottom: 16px; color: #647687; font-size: 13px; line-height: 1.6; }
 .action-help p { margin: 0 0 8px; }
-button.danger { background: #b83c30; }
 #discovery-status { padding: 8px 0; font-size: 13px; }
 #discovery-log, .log-output {
     max-height: 300px; overflow-y: auto; white-space: pre-wrap;

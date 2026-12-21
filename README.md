@@ -74,9 +74,9 @@ errors. Optional technical details include source URLs, archive filenames and
 checksums; older archive files may no longer exist. Catalogue checks are listed
 separately from downloads, and unavailable values appear as “—”. Polling preserves
 expanded/collapsed state; page reload starts collapsed again.
-Run and item history remains until **Clear Data** is used for its initiating river.
+Run and item history is retained; the UI displays the latest 20 runs per river.
 
-### Excluding stations and clearing data
+### Excluding stations and retaining data
 
 - Checking or unchecking a station immediately saves the choice and updates the
   map and chart. Unchecking excludes it from future syncing but retains stored
@@ -85,12 +85,9 @@ Run and item history remains until **Clear Data** is used for its initiating riv
 - Excluded stations appear **red** on the map. This is separate from the official
   closure flag displayed in the table. Closed stations can be selected manually;
   there is no hardcoded cutoff at Federaun.
-- **Clear Data** confirms before deleting observations and generated CSVs for
-  stations linked exclusively to the selected river, plus that river's sync
-  history. Measurements for stations shared with another river are retained,
-  even if unchecked there. The result reports how many stations were cleared
-  and how many shared stations were retained. Station metadata, product
-  descriptors, discovery history and saved selections are kept.
+- Loaded station measurements are never cleared by the app. Later syncs add new
+  dates and correct existing values while retaining dates absent from the source.
+  Syncing a shared station through either river updates the same stored data.
 - Existing Gail databases are migrated automatically, preserving station
   metadata, saved checkbox selections, measurements, CSVs and logs. Very old
   databases without saved selections start unchecked.
@@ -117,10 +114,12 @@ official total-catchment IDs and default map views. It is synchronized into
 `rivers` on startup. Add a verified registry entry to support another river
 from the same providers; no API credentials are required.
 Observations are keyed by series and published interval-start date. Each fully
-validated CSV replaces that series' complete snapshot transactionally, including
-explicit gaps and withdrawn dates. Repeated syncs do not duplicate observations.
+validated CSV is merged transactionally: new dates are added, existing dates are
+updated (including explicit missing-value corrections), and dates absent from the
+download are retained. Repeated syncs do not duplicate observations.
 Only the latest successfully imported CSV per series is retained, together with
-its checksum and source metadata. Failed downloads/parsing preserve prior data.
+its checksum and source metadata. Retained observations can therefore extend
+beyond the latest CSV's coverage. Failed downloads/parsing preserve prior data.
 Each station/series failure is recorded without stopping other stations.
 
 CSV parsing handles CP1252/UTF-8, metadata preambles, semicolons, decimal commas,

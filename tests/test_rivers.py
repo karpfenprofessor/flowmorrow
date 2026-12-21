@@ -1,5 +1,6 @@
 """Offline multi-river isolation, migration and callback regression tests."""
 
+from datetime import date
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
@@ -112,43 +113,32 @@ class RiverTests(unittest.TestCase):
         self.assertIn("3", [s["id"] for s in self.db.stations("gail")])
         self.assertEqual(self.db.enabled_ids("gail"), [])
 
-    def test_clear_retains_shared_data_and_other_river_history(self):
-        shared = self.import_station("1", "isel")
-        exclusive = self.import_station("2", "gail")
-        other = self.import_station("3", "isel")
-        self.manager.apply_selection(["1", "2"], "gail")
-        result = self.manager.clear_data("gail")
-        self.assertEqual(result, {"cleared": 1, "shared_retained": 1})
-        self.assertTrue(shared.exists() and other.exists())
-        self.assertFalse(exclusive.exists())
-        self.assertEqual(len(self.db.query("SELECT * FROM observations")), 8)
-        self.assertEqual(self.db.enabled_ids("gail"), ["1", "2"])
-        self.assertEqual({r["river_id"] for r in self.db.query("SELECT * FROM sync_runs")}, {"isel"})
-        self.assertEqual(self.db.query("SELECT last_success FROM series WHERE station_id='2'"),
-                         [{"last_success": None}])
-
-    def test_failed_clear_rolls_back_database_and_archives(self):
-        archive = self.import_station("2", "gail")
-        connection = self.db.connection
-        with patch.object(self.db, "connection", wraps=connection) as con:
-            def execute(sql, params=None):
-                if "DELETE FROM observations" in sql:
-                    raise ValueError("simulated failure")
-                return connection.execute(sql, params or [])
-            con.execute.side_effect = execute
-            with self.assertRaises(ValueError):
-                self.manager.clear_data("gail")
-        self.assertTrue(archive.exists())
-        self.assertEqual(len(self.db.query("SELECT * FROM observations")), 4)
-        self.assertFalse(self.manager.busy)
+    def test_sync_through_either_river_corrects_shared_data_and_retains_absent_dates(self):
+        self.manager.apply_selection(["1"], "gail")
+        self.manager.apply_selection(["1"], "isel")
+        self.manager.sync_now("gail")
+        for river, value in (("isel", 4.5), ("gail", 7.5)):
+            self.client.body = csv_body(rows=[
+                f"01.01.2023 00:00:00;{value}", "01.06.2024 00:00:00;3",
+            ])
+            self.manager.sync_now(river)
+            for view in ("gail", "isel"):
+                rows = self.db.chart_series(["1"], "discharge", "2023-01-01", "2024-06-01", view)
+                self.assertEqual(rows[0]["value"], value)
+                self.assertIn((date(2023, 12, 31), 2.5),
+                              [(row["day"], row["value"]) for row in rows])
+                self.assertEqual(self.db.default_range(view)[1], "2024-06-01")
+        self.assertEqual(len(self.db.query("SELECT * FROM observations")), 5)
+        self.assertEqual(len(self.db.query("SELECT * FROM series")), 1)
+        self.assertEqual(len(self.db.query("SELECT * FROM sync_runs")), 3)
 
     def test_history_and_equal_latest_dates_are_scoped_to_river(self):
         self.import_station("1", "gail")
         self.import_station("3", "isel")
         gail = self.refresh("gail")
-        isel = self.refresh("isel", gail[15], gail[3])
+        isel = self.refresh("isel", gail[14], gail[3])
         self.assertEqual(isel[3], {"river": "isel", "latest": "2023-12-31"})
-        self.assertEqual({r["river_id"] for r in isel[15]["runs"]}, {"isel"})
+        self.assertEqual({r["river_id"] for r in isel[14]["runs"]}, {"isel"})
         self.assertEqual({s["id"] for s in isel[0]}, {"1", "3"})
         self.assertIsNot(isel[4], no_update)
 
@@ -165,21 +155,22 @@ class RiverTests(unittest.TestCase):
         self.assertEqual(callback([], stations, "isel", rows), "")
         self.assertEqual(self.db.enabled_ids("isel"), [])
 
-    def test_confirmation_captures_original_river_and_reports_shared_retention(self):
+    def test_reload_confirmation_captures_original_river_and_retains_measurements(self):
+        self.import_station("1", "gail")
         app = create_app(self.db, self.manager)
         callback = next(value["callback"].__wrapped__
                         for key, value in app.callback_map.items()
                         if "pending-action.data" in key)
-        context = Mock(triggered_id="clear-data")
+        context = Mock(triggered_id="refresh-stations")
         with patch("flowmorrow.app.ctx", context):
-            pending = callback("gail", 0, 0, 1, 0, 0, None)[3]
-        self.assertEqual(pending, {"kind": "clear", "river": "gail"})
+            pending = callback("gail", 1, 0, 0, 0, None)[3]
+        self.assertEqual(pending, {"kind": "reload", "river": "gail"})
         context.triggered_id = "data-confirm"
         context.triggered = [{"prop_id": "data-confirm.submit_n_clicks"}]
-        with patch("flowmorrow.app.ctx", context):
-            result = callback("isel", 0, 0, 1, 1, 0, pending)
-        self.assertIn("Gail: cleared data for 1 exclusive stations", result[4])
-        self.assertIn("retained data for 1 shared stations", result[4])
+        with patch("flowmorrow.app.ctx", context), patch.object(self.manager, "reload_stations") as reload:
+            callback("isel", 1, 0, 1, 0, pending)
+        reload.assert_called_once_with("gail")
+        self.assertEqual(len(self.db.query("SELECT * FROM observations")), 4)
 
     def test_background_worker_captures_river_and_keeps_single_worker_guard(self):
         entered, release = Event(), Event()
@@ -195,7 +186,7 @@ class RiverTests(unittest.TestCase):
             self.assertFalse(self.manager.start("gail"))
             self.assertFalse(self.manager.start_discovery("gail"))
             with self.assertRaises(RuntimeError):
-                self.manager.clear_data("gail")
+                self.manager.apply_selection([], "gail")
         finally:
             release.set()
             self.assertTrue(self.manager.guard.acquire(timeout=10))
@@ -228,7 +219,7 @@ class RiverTests(unittest.TestCase):
     def test_unsupported_river_and_cross_river_ids_rejected(self):
         with self.assertRaises(ValueError):
             self.manager.apply_selection(["2"], "isel")
-        for action in (self.manager.clear_data, self.manager.reload_stations,
+        for action in (self.manager.reload_stations,
                        self.manager.start, self.manager.start_discovery,
                        self.db.reset_catchment):
             with self.assertRaises(ValueError):

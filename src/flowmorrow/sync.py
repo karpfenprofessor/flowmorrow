@@ -114,15 +114,6 @@ class SyncManager:
         finally:
             self.guard.release()
 
-    def clear_data(self, river="gail"):
-        get_river(river)
-        if not self.guard.acquire(blocking=False):
-            raise RuntimeError("Wait for the current discovery or sync to finish")
-        try:
-            return self.database.clear_measurements(river)
-        finally:
-            self.guard.release()
-
     def start(self, river="gail"):
         get_river(river)
         if not self.guard.acquire(blocking=False):

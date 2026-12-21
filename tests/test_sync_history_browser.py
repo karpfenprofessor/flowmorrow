@@ -87,9 +87,8 @@ class SyncHistoryBrowserTests(unittest.TestCase):
                         summary.click()
                         for card in page.locator(".history-run").all():
                             expect(card).not_to_have_attribute("open", "")
-                        app.flowmorrow_sync.clear_data()
-                        expect(summary).to_contain_text("No syncs yet", timeout=10000)
-                        expect(page.locator("#sync-history")).to_contain_text("No sync history yet")
+                        expect(page.locator("#clear-data")).to_have_count(0)
+                        expect(page.locator(".history-run")).to_have_count(5)
                         self.assertEqual(errors, [])
                         browser.close()
                 finally:

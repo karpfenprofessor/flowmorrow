@@ -157,7 +157,7 @@ class StorageSyncTests(unittest.TestCase):
             "03.01.2023 00:00:00;9,5",
         ])
         self.manager.sync_now()
-        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 3)
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 5)
         self.assertEqual(self.db.query("SELECT value FROM observations ORDER BY day")[0]["value"], 4.5)
         item = self.db.query("""
             SELECT inserted, updated FROM sync_items WHERE series_id IS NOT NULL
@@ -166,6 +166,34 @@ class StorageSyncTests(unittest.TestCase):
         self.assertEqual(item, {"inserted": 1, "updated": 2})
         self.assertEqual(len(list(self.db.archives.glob("*.csv"))), 1)
         self.assertEqual(len(self.db.query("SELECT * FROM sync_runs")), 3)
+        self.assertEqual(self.db.default_range()[1], "2023-12-31")
+        self.assertEqual(self.db.query(
+            "SELECT value FROM observations WHERE day='2023-12-31'"), [{"value": 2.5}])
+        self.manager.sync_now()
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 5)
+        self.assertEqual(self.db.query("""
+            SELECT inserted, updated FROM sync_items WHERE series_id IS NOT NULL
+            ORDER BY started_at DESC LIMIT 1
+        """)[0], {"inserted": 0, "updated": 0})
+
+    def test_explicit_gap_corrections_update_values_but_absent_dates_are_retained(self):
+        self.manager.sync_now()
+        original = self.db.query(
+            "SELECT * FROM observations WHERE day='2023-12-31'")[0]
+        self.client.body = csv_body(rows=[
+            "01.01.2023 00:00:00;Lücke", "02.01.2023 00:00:00;6,5",
+        ])
+        self.manager.sync_now()
+        self.assertEqual(self.db.query(
+            "SELECT value FROM observations WHERE day='2023-01-01'"), [{"value": None}])
+        self.assertEqual(self.db.query(
+            "SELECT value FROM observations WHERE day='2023-01-02'"), [{"value": 6.5}])
+        self.assertEqual(self.db.query(
+            "SELECT * FROM observations WHERE day='2023-12-31'")[0], original)
+        self.assertEqual(self.db.query("""
+            SELECT inserted, updated FROM sync_items WHERE series_id IS NOT NULL
+            ORDER BY started_at DESC LIMIT 1
+        """)[0], {"inserted": 0, "updated": 2})
 
     def test_failures_preserve_values_archive_and_other_stations(self):
         self.manager.sync_now()
@@ -234,8 +262,6 @@ class StorageSyncTests(unittest.TestCase):
         self.assertFalse(self.manager.start_discovery())
         self.assertFalse(self.manager.reload_stations("gail"))
         with self.assertRaises(RuntimeError):
-            self.manager.clear_data()
-        with self.assertRaises(RuntimeError):
             self.manager.apply_selection([])
         release.set()
         # Acquiring the guard waits for worker completion without polling.
@@ -269,19 +295,9 @@ class StorageSyncTests(unittest.TestCase):
         self.manager.sync_now()
         self.assertEqual(self.db.default_range()[1], "2023-12-31")
 
-    def test_clear_retains_catalogue_and_selection_but_removes_all_sync_data(self):
-        self.manager.sync_now()
-        self.manager.clear_data()
-        for table in ("observations", "sync_items", "sync_runs"):
-            self.assertEqual(self.db.query(f"SELECT count(*) n FROM {table}")[0]["n"], 0)
-        self.assertEqual(list(self.db.archives.iterdir()), [])
-        self.assertEqual(self.db.enabled_ids(), ["1", "2"])
-        self.assertEqual(len(self.db.stations()), 2)
-        self.assertEqual(len(self.db.query("SELECT * FROM series")), 1)
-        self.assertEqual(len(self.db.query("SELECT * FROM discovery_runs")), 1)
-        self.assertEqual(self.db.default_range(), (None, None))
-        self.manager.sync_now()
-        self.assertIsNotNone(self.db.default_range()[1])
+    def test_measurement_clearing_actions_are_not_available(self):
+        self.assertFalse(hasattr(self.manager, "clear_data"))
+        self.assertFalse(hasattr(self.db, "clear_measurements"))
 
     def test_failed_reset_restores_csvs_database_and_selection(self):
         self.manager.sync_now()
@@ -402,12 +418,14 @@ class StorageSyncTests(unittest.TestCase):
         self.assertEqual(figure.data[0].marker.color, "#238636")
         self.assertEqual(figure.layout.clickmode, "none")
 
-    def test_clear_only_removes_generated_csv_files(self):
+    def test_sync_preserves_unrelated_csv_files(self):
         self.manager.sync_now()
         unrelated = self.db.archives / "personal-notes.csv"
         unrelated.write_text("Do not remove")
-        self.manager.clear_data()
-        self.assertEqual(list(self.db.archives.iterdir()), [unrelated])
+        self.client.body = csv_body(rows=["01.06.2024 00:00:00;3"])
+        self.manager.sync_now()
+        self.assertEqual(unrelated.read_text(), "Do not remove")
+        self.assertEqual(len(list(self.db.archives.iterdir())), 2)
 
     def test_measurement_sync_never_discovers_stations(self):
         self.client.discover = Mock(side_effect=AssertionError("Must not discover during sync"))

@@ -93,11 +93,7 @@ class BrowserTests(unittest.TestCase):
                     choose("Isel")
                     expect(checkbox("3")).to_be_visible(timeout=10000)
                     expect(checkbox("1")).not_to_be_checked()
-                    expect(page.locator("#clear-data")).to_be_enabled(timeout=10000)
-                    page.once("dialog", lambda dialog: dialog.accept())
-                    page.locator("#clear-data").click()
-                    expect(page.locator("#action-status")).to_contain_text(
-                        "retained data for 1 shared stations", timeout=10000)
+                    expect(page.locator("#clear-data")).to_have_count(0)
                     self.assertEqual(len(db.query("SELECT * FROM observations")), 4)
                     self.assertEqual(db.enabled_ids("gail"), ["1"])
                     self.assertEqual(client.discover.call_count, 2)
@@ -254,13 +250,13 @@ class BrowserTests(unittest.TestCase):
                     expect(page.locator("#sync-history .history-run")).to_have_count(3, timeout=20000)
                     expect(page.locator("#sync-history .history-run > summary .history-badge").first).to_have_text(
                         "Successful", timeout=20000)
-                    expect(page.locator("#clear-data")).to_be_enabled(timeout=20000)
-                    page.once("dialog", lambda dialog: dialog.accept())
-                    page.locator("#clear-data").click()
-                    expect(page.locator("#sync-history .history-run")).to_have_count(0, timeout=10000)
+                    expect(page.locator("#clear-data")).to_have_count(0)
+                    for column in ("coverage", "stored_rows"):
+                        expect(page.locator(
+                            f'#sync-stations-table th[data-dash-column="{column}"]')).to_have_count(0)
                     self.assertEqual(db.enabled_ids(), ["1"])
-                    self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 0)
-                    self.assertEqual(db.query("SELECT * FROM sync_runs"), [])
+                    self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+                    self.assertEqual(len(db.query("SELECT * FROM sync_runs")), 3)
                     self.assertEqual(len(db.stations()), 2)
                     self.assertEqual(errors, [])
                     browser.close()

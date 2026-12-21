@@ -146,34 +146,37 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIs(station_panel.children[1], paragraphs[0])
         self.assertIsNotNone(find(station_panel.children[2], "sync-button"))
 
-    def test_action_labels_and_help_explain_download_and_deletion(self):
+    def test_action_labels_and_help_explain_download_and_retention(self):
         app = self.app()
         self.assertEqual(find(app.layout, "sync-button").children, "Check for New Station Data")
-        self.assertEqual(find(app.layout, "clear-data").children, "Clear Data")
+        self.assertIsNone(find(app.layout, "clear-data"))
+        self.assertFalse(any("clear-data" in str(callback) for callback in app.callback_map.values()))
         self.assertIsNotNone(find(app.layout, "action-status"))
         layout = app.server.test_client().get("/_dash-layout").get_data(as_text=True)
         for text in ("This does not search for additional stations",
-                     "The station list and saved selections are kept",
-                      "Shared measurements are retained",
+                     "retaining dates absent from later downloads",
+                     "Shared station data is updated through either river",
                      "Colours do not indicate station health",
                      "different reference elevations"):
             self.assertIn(text, layout)
 
-    def test_table_header_tooltips_explain_coverage_and_sync_time(self):
+    def test_station_table_omits_storage_columns_and_explains_sync_time(self):
         table = find(self.app().layout, "sync-stations-table")
-        self.assertIn("Gaps may exist", table.tooltip_header["coverage"])
+        for field in ("coverage", "stored_rows"):
+            self.assertNotIn(field, {column["id"] for column in table.columns})
+            self.assertNotIn(field, table.tooltip_header)
         self.assertIn("not the date of the latest measurement", table.tooltip_header["last_success"])
         self.assertIn("eHYD", table.tooltip_header["station_id"])
         self.assertIsNone(table.tooltip_duration)
 
-    def test_refresh_keeps_checkboxes_visible_and_locks_clear_data_while_busy(self):
+    def test_refresh_keeps_checkboxes_visible_and_locks_reload_while_busy(self):
         app = self.app()
         callback = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
                         if "sync-details.children" in key)
         with patch.object(type(app.flowmorrow_sync), "busy", new_callable=unittest.mock.PropertyMock,
                           return_value=True):
             result = callback(0, None, "gail", [], None, None, 0)
-        self.assertTrue(result[8])
+        self.assertTrue(result[7])
         self.assertEqual(find(app.layout, "sync-stations-table").row_selectable, "multi")
         self.assertFalse(any("row_selectable" in key for key in app.callback_map))
 
