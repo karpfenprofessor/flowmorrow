@@ -2,11 +2,12 @@
 
 import os
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from flowmorrow.app import create_app
+from flowmorrow.app.views import station_map
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
 from test_history import FakeClient
@@ -15,11 +16,16 @@ from test_history import FakeClient
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
                      "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
 class BrowserTests(unittest.TestCase):
-    def test_sync_select_map_toggle_and_date_range(self):
+    def test_table_selection_reload_and_date_range(self):
         from playwright.sync_api import sync_playwright, expect
         from werkzeug.serving import make_server
 
-        with TemporaryDirectory() as directory:
+        def offline_map(stations, selected):
+            figure = station_map(stations, selected)
+            figure.update_layout(map_style="white-bg")
+            return figure
+
+        with TemporaryDirectory() as directory, patch("flowmorrow.app.station_map", offline_map):
             db = Database(directory)
             client = FakeClient()
             client.discover = Mock(wraps=client.discover)
@@ -28,6 +34,7 @@ class BrowserTests(unittest.TestCase):
             server = make_server("127.0.0.1", 0, app.server, threaded=True)
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
+            release_discovery = Event()
             try:
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(
@@ -35,6 +42,9 @@ class BrowserTests(unittest.TestCase):
                         headless=True,
                     )
                     page = browser.new_page(viewport={"width": 1500, "height": 1100})
+                    page.route("**/*", lambda route: route.continue_()
+                               if route.request.url.startswith("http://127.0.0.1:")
+                               else route.abort())
                     errors = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(f"http://127.0.0.1:{server.server_port}")
@@ -42,36 +52,42 @@ class BrowserTests(unittest.TestCase):
                     expect(page.locator("#discovery-status")).to_contain_text(
                         "2 stations discovered", timeout=20000)
                     row = page.locator("#sync-stations-table tr").filter(has_text="Station 1")
+                    expect(page.locator("#discovery-log")).not_to_be_visible()
                     checkbox = row.get_by_role("checkbox")
                     expect(checkbox).not_to_be_checked()
                     expect(page.locator("#sync-button")).to_be_disabled()
                     self.assertEqual(db.enabled_ids(), [])
                     self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 0)
                     checkbox.check()
-                    page.locator("#apply-selection").click()
-                    expect(page.locator("#action-status")).to_contain_text("Sync selection saved")
+                    expect(page.locator("#selection-status")).to_contain_text("Station selection saved")
                     expect(page.locator("#sync-button")).to_be_enabled()
                     page.locator("#sync-button").click()
                     expect(page.locator("#sync-status")).to_contain_text(
                         "1 stations; 1 series imported; 0 failures", timeout=20000)
-                    page.wait_for_function(
-                        "() => document.querySelector('#discharge-chart .js-plotly-plot').data.length === 0")
                     expect(page.get_by_role("textbox", name="Start Date", exact=True)).to_have_value("2023-01-01")
                     expect(page.get_by_role("textbox", name="End Date", exact=True)).to_have_value("2023-12-31")
-                    page.locator("#station-selector input").fill("Station 1")
-                    page.locator("#station-selector input").press("Enter")
+                    expect(page.locator("#station-selector")).to_have_count(0)
+                    expect(page.locator("#apply-selection")).to_have_count(0)
                     page.wait_for_function(
                         "() => document.querySelector('#discharge-chart .js-plotly-plot').data.length === 1")
                     page.wait_for_function("""() => document.querySelector('#station-map .js-plotly-plot')
-                        .data.some(trace => trace.customdata.includes('1') && trace.marker.size[0] === 18)""")
+                        .data.some(trace => trace.customdata.includes('1') && trace.marker.color === '#238636')""")
                     page.evaluate("""() => {
                         const graph = document.querySelector('#station-map .js-plotly-plot');
                         const curve = graph.data.findIndex(trace => trace.customdata.includes('1'));
                         graph.emit('plotly_click', {points: [{customdata: '1', curveNumber: curve,
                           pointNumber: graph.data[curve].customdata.indexOf('1'), lon: 13, lat: 46.6}]});
                     }""")
+                    expect(checkbox).to_be_checked()
+                    checkbox.uncheck()
+                    expect(page.locator("#sync-button")).to_be_disabled(timeout=10000)
                     page.wait_for_function(
                         "() => document.querySelector('#discharge-chart .js-plotly-plot').data.length === 0")
+                    self.assertEqual(db.enabled_ids(), [])
+                    self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+                    self.assertEqual(len(list(db.archives.iterdir())), 1)
+                    checkbox.check()
+                    expect(page.locator("#sync-button")).to_be_enabled(timeout=10000)
                     start = page.get_by_role("textbox", name="Start Date", exact=True)
                     start.fill("2023-12-01")
                     start.press("Enter")
@@ -84,33 +100,50 @@ class BrowserTests(unittest.TestCase):
                     expect(start).to_have_value("2023-01-01")
                     page.reload()
                     expect(checkbox).to_be_checked()
+                    expect(page.locator("#discovery-log")).not_to_be_visible()
+                    page.locator("#discovery-log-panel summary").click()
+                    expect(page.locator("#discovery-log")).to_be_visible()
                     expect(page.locator("#discovery-status")).to_contain_text("2 stations discovered")
                     self.assertEqual(client.discover.call_count, 1)
-                    page.locator("#refresh-stations").click()
-                    expect(page.locator("#action-status")).to_contain_text("Refreshing")
-                    expect(page.locator("#refresh-stations")).to_be_enabled(timeout=20000)
-                    expect(checkbox).to_be_checked()
-                    self.assertEqual(client.discover.call_count, 2)
-                    self.assertEqual(len(db.query("SELECT * FROM sync_runs")), 1)
-                    # Checkbox edits alone do not delete; cancelled apply preserves data.
-                    checkbox.uncheck()
                     page.once("dialog", lambda dialog: dialog.dismiss())
-                    page.locator("#apply-selection").click()
+                    page.locator("#refresh-stations").click()
                     expect(page.locator("#action-status")).to_contain_text("Cancelled")
                     self.assertEqual(db.enabled_ids(), ["1"])
                     self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+                    self.assertEqual(client.discover.call_count, 1)
+                    page.locator("#discovery-log-panel summary").click()
+                    expect(page.locator("#discovery-log")).not_to_be_visible()
+                    def delayed_discovery():
+                        if not release_discovery.wait(20):
+                            raise RuntimeError("Test did not release discovery")
+                        return FakeClient().discover()
+                    client.discover.side_effect = delayed_discovery
                     page.once("dialog", lambda dialog: dialog.accept())
-                    page.locator("#apply-selection").click()
-                    expect(page.locator("#action-status")).to_contain_text("measurements and CSVs removed")
+                    page.locator("#refresh-stations").click()
+                    expect(page.locator("#action-status")).to_contain_text("Data and logs cleared")
+                    expect(page.locator("#discovery-log")).to_be_visible()
+                    expect(page.locator("#discovery-log")).to_contain_text("Cleared previous data")
+                    expect(page.locator("#discovery-log")).to_contain_text("Querying available stations")
+                    self.assertNotIn("Discovery success", page.locator("#discovery-log").inner_text())
+                    release_discovery.set()
+                    expect(page.locator("#discovery-status")).to_contain_text(
+                        "2 stations discovered", timeout=20000)
+                    expect(page.locator("#discovery-log")).to_contain_text("Checking measurements 1/2")
+                    expect(page.locator("#discovery-log")).to_contain_text("Discovery success")
+                    page.reload()
+                    expect(page.locator("#discovery-log-panel summary")).to_be_visible()
+                    expect(page.locator("#discovery-log")).not_to_be_visible()
+                    expect(checkbox).not_to_be_checked()
+                    self.assertEqual(client.discover.call_count, 2)
                     self.assertEqual(db.enabled_ids(), [])
                     self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 0)
                     self.assertEqual(list(db.archives.iterdir()), [])
-                    self.assertEqual(len(db.query("SELECT * FROM sync_runs")), 1)
+                    self.assertEqual(len(db.query("SELECT * FROM sync_runs")), 0)
+                    self.assertEqual(len(db.query("SELECT * FROM discovery_runs")), 1)
                     checkbox.check()
-                    page.locator("#apply-selection").click()
-                    expect(page.locator("#sync-button")).to_be_enabled()
+                    expect(page.locator("#sync-button")).to_be_enabled(timeout=10000)
                     page.locator("#sync-button").click()
-                    expect(page.locator("#sync-history tbody tr")).to_have_count(2, timeout=20000)
+                    expect(page.locator("#sync-history tbody tr")).to_have_count(1, timeout=20000)
                     expect(page.locator("#sync-history tbody tr").first.locator("td").nth(1)).to_have_text(
                         "success", timeout=20000)
                     expect(page.locator("#clear-data")).to_be_enabled(timeout=20000)
@@ -124,6 +157,7 @@ class BrowserTests(unittest.TestCase):
                     self.assertEqual(errors, [])
                     browser.close()
             finally:
+                release_discovery.set()
                 server.shutdown()
                 thread.join(timeout=10)
                 manager.guard.acquire(timeout=10)

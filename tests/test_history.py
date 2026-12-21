@@ -232,6 +232,7 @@ class StorageSyncTests(unittest.TestCase):
         self.assertTrue(entered.wait(5))
         self.assertFalse(self.manager.start())
         self.assertFalse(self.manager.start_discovery())
+        self.assertFalse(self.manager.reload_stations("gail"))
         with self.assertRaises(RuntimeError):
             self.manager.clear_data()
         with self.assertRaises(RuntimeError):
@@ -255,15 +256,15 @@ class StorageSyncTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.assertEqual(self.db.query("SELECT status FROM sync_runs")[0]["status"], "interrupted")
 
-    def test_deselection_deletes_measurements_and_csv_but_preserves_history(self):
+    def test_deselection_preserves_measurements_csv_and_history(self):
         self.manager.sync_now()
         self.manager.apply_selection(["2"])
-        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 0)
-        self.assertEqual(list(self.db.archives.iterdir()), [])
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+        self.assertEqual(len(list(self.db.archives.iterdir())), 1)
         self.assertEqual(self.db.enabled_ids(), ["2"])
         self.assertEqual(len(self.db.query("SELECT * FROM sync_runs")), 1)
         self.assertEqual(len(self.db.stations()), 2)
-        self.assertIsNone(self.db.query("SELECT archive_path FROM series")[0]["archive_path"])
+        self.assertIsNotNone(self.db.query("SELECT archive_path FROM series")[0]["archive_path"])
         self.manager.apply_selection(["1", "2"])
         self.manager.sync_now()
         self.assertEqual(self.db.default_range()[1], "2023-12-31")
@@ -282,7 +283,7 @@ class StorageSyncTests(unittest.TestCase):
         self.manager.sync_now()
         self.assertIsNotNone(self.db.default_range()[1])
 
-    def test_failed_deselection_restores_csvs_database_and_selection(self):
+    def test_failed_reset_restores_csvs_database_and_selection(self):
         self.manager.sync_now()
         original_files = sorted(p.name for p in self.db.archives.iterdir())
         connection = self.db.connection
@@ -293,10 +294,72 @@ class StorageSyncTests(unittest.TestCase):
                 return connection.execute(sql, params or [])
             con.execute.side_effect = execute
             with self.assertRaises(ValueError):
-                self.manager.apply_selection([])
+                self.manager.reload_stations("gail", background=False)
         self.assertEqual(self.db.enabled_ids(), ["1", "2"])
         self.assertEqual(sorted(p.name for p in self.db.archives.iterdir()), original_files)
         self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+
+    def test_reload_resets_data_selections_catalogue_and_logs_before_discovery(self):
+        self.manager.sync_now()
+        self.db.save_stations([station("9")])
+        def discover():
+            for table in ("stations", "series", "observations", "sync_runs", "sync_items"):
+                self.assertEqual(self.db.query(f"SELECT count(*) n FROM {table}")[0]["n"], 0)
+            self.assertEqual(list(self.db.archives.iterdir()), [])
+            self.assertEqual(len(self.db.query("SELECT * FROM discovery_runs")), 1)
+            return [station(), station("3")]
+        self.client.discover = Mock(side_effect=discover)
+        self.assertTrue(self.manager.reload_stations("gail", background=False))
+        self.assertEqual({s["id"] for s in self.db.stations()}, {"1", "3"})
+        self.assertEqual(self.db.enabled_ids(), [])
+        self.assertEqual(self.db.default_range(), (None, None))
+        self.assertEqual(self.db.query("SELECT status FROM discovery_runs")[0]["status"], "success")
+
+    def test_reload_failure_does_not_restore_old_data(self):
+        self.manager.sync_now()
+        self.client.discover = Mock(side_effect=RuntimeError("Offline"))
+        self.manager.reload_stations("gail", background=False)
+        self.assertEqual(self.db.stations(), [])
+        self.assertEqual(self.db.query("SELECT * FROM sync_runs"), [])
+        self.assertEqual(list(self.db.archives.iterdir()), [])
+        self.assertEqual(self.db.query("SELECT status FROM discovery_runs")[0]["status"], "failed")
+        messages = [row["message"] for row in self.db.query(
+            "SELECT message FROM discovery_events ORDER BY created_at, rowid")]
+        self.assertIn("Cleared previous data", messages[0])
+        self.assertIn("Querying available stations", messages[1])
+        self.assertEqual(messages[-1], "Discovery failed: Offline")
+
+    def test_discovery_log_retains_progress_and_catalogue_errors(self):
+        self.client.series = Mock(side_effect=RuntimeError("Catalogue offline"))
+        self.manager.reload_stations("gail", background=False)
+        messages = [row["message"] for row in self.db.query(
+            "SELECT message FROM discovery_events ORDER BY created_at, rowid")]
+        self.assertTrue(any("Found 2 stations" in message for message in messages))
+        self.assertTrue(any("Checking measurements 1/2" in message for message in messages))
+        self.assertTrue(any("Checking measurements 2/2" in message for message in messages))
+        self.assertTrue(any("Error checking" in message and "Catalogue offline" in message
+                            for message in messages))
+        self.assertIn("Discovery partial", messages[-1])
+        run_id = self.db.query("SELECT id FROM discovery_runs")[0]["id"]
+        self.client.series = FakeClient().series
+        self.manager.reload_stations("gail", background=False)
+        self.assertEqual(self.db.query(
+            "SELECT * FROM discovery_events WHERE run_id=?", [run_id]), [])
+        self.assertTrue(self.db.query("SELECT * FROM discovery_events"))
+
+    def test_reload_rejects_unsupported_river_without_deleting_data(self):
+        self.manager.sync_now()
+        with self.assertRaises(ValueError):
+            self.manager.reload_stations("other", background=False)
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+
+    def test_selected_markers_are_green_regardless_of_sync_status(self):
+        self.db.execute("UPDATE stations SET status='failed'")
+        figure = station_map(self.db.stations(), ["1", "2"])
+        self.assertEqual(len(figure.data), 1)
+        self.assertEqual(figure.data[0].name, "Selected")
+        self.assertEqual(figure.data[0].marker.color, "#238636")
+        self.assertEqual(figure.layout.clickmode, "none")
 
     def test_clear_only_removes_generated_csv_files(self):
         self.manager.sync_now()
