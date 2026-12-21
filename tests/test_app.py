@@ -218,7 +218,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual([entry.children[0].children for entry in legend.children],
                           [None, None, None])
         self.assertEqual([entry.children[0].style["backgroundColor"] for entry in legend.children],
-                          ["#0072B2", "#15803D", "#9ca3af"])
+                          ["#0072B2", "#9333EA", "#9ca3af"])
         self.assertEqual([entry.children[0].style["width"] for entry in legend.children],
                           ["14px", "14px", "10px"])
         self.assertEqual([entry.children[0].style["height"] for entry in legend.children],

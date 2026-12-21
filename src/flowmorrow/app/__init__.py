@@ -170,7 +170,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
                     ], className="panel station-panel"),
                     html.Section([
                         html.H2("Station map"),
-                        html.P("Selected water stations are blue; selected weather stations are green. "
+                        html.P("Selected water stations are blue; selected weather stations are purple. "
                                 "Stations not selected are smaller grey circles. "
                                 "Colours do not indicate station health or data availability. "
                                 "Change selections in the tables above.",

@@ -22,7 +22,7 @@ PARAMETERS = {
 }
 COLORS = {
     "water": "#0072B2",
-    "weather": "#15803D",
+    "weather": "#9333EA",
 }
 UNSELECTED_COLOR = "#9ca3af"
 SELECTED_MARKER_SIZE = 14

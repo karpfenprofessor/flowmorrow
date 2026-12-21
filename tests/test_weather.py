@@ -509,14 +509,14 @@ class WeatherStorageTests(unittest.TestCase):
         self.assertEqual(self.db.query("SELECT * FROM observations"), [])
         self.assertEqual(self.db.enabled_ids(), [])
 
-    def test_map_uses_blue_and_green_for_selection_and_small_grey_circles_otherwise(self):
+    def test_map_uses_blue_and_purple_for_selection_and_small_grey_circles_otherwise(self):
         self.db.save_stations([weather_station(1), weather_station(2)], kinds=["weather"])
         figure = station_map(self.db.stations(), ["1", "geosphere:1"])
         self.assertEqual({trace.name: (trace.marker.color, trace.marker.symbol, trace.marker.size)
                           for trace in figure.data}, {
             "Water · selected": ("#0072B2", "circle", 14),
             "Water · not selected": ("#9ca3af", "circle", 10),
-            "Weather · selected": ("#15803D", "circle", 14),
+            "Weather · selected": ("#9333EA", "circle", 14),
             "Weather · not selected": ("#9ca3af", "circle", 10),
         })
         self.assertEqual({sid for trace in figure.data for sid in trace.customdata},
@@ -544,7 +544,7 @@ class WeatherStorageTests(unittest.TestCase):
             "1": ("#9ca3af", 10), "2": ("#9ca3af", 10), "geosphere:1": ("#9ca3af", 10),
         })
         self.assertEqual(markers(after), {
-            "1": ("#0072B2", 14), "2": ("#9ca3af", 10), "geosphere:1": ("#15803D", 14),
+            "1": ("#0072B2", 14), "2": ("#9ca3af", 10), "geosphere:1": ("#9333EA", 14),
         })
         self.assertEqual(before.layout.map, after.layout.map)
         self.assertEqual(before.layout.uirevision, after.layout.uirevision)
