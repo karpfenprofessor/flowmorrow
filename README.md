@@ -30,13 +30,20 @@ automatically. It queries the entire Austrian Gail catchment polygon and eHYD
 station catalogue, including tributaries, closed gauges and lake gauges.
 Discovery checks offered measurement products but **does not download observations**.
 Later visits immediately use the saved catalogue without automatic network requests.
-Use **Refresh stations** beside the river dropdown to refresh metadata and
-availability explicitly; saved selections are preserved and new stations are unchecked.
-A failed first discovery is not automatically retried on every visit; use Refresh.
-Stations missing from the refreshed catalogue stay visible as unavailable.
+Use **Reload Available Stations in Catchment Area** at the top of the tab to
+start fresh. After confirmation, it deletes the selected river's observations,
+generated CSVs, catalogue, selections, and previous sync/discovery logs, then
+queries available stations again. All stations start unchecked. If discovery
+fails, old data stays deleted and the new failure is logged; use Reload to retry.
+Only Gail is currently supported; unsupported rivers are rejected before deletion.
+The **Discovery log** beneath the reload button is hidden when empty and collapsed
+on page load. Click its header to open it, or confirm a reload to open it
+automatically. It updates with station queries, per-station measurement checks,
+errors and the final result. The log remains available afterward and is reset
+on the next reload.
 
 Every station initially starts **unchecked for syncing**. Check the desired
-stations in the table and click **Apply selection** to save those choices.
+stations in **Stations in the Catchment area**; choices save automatically.
 Selections persist across restarts. Then click **Sync measurements** to download
 the full history for selected, catalogue-available stations only. Measurement
 sync does not rediscover the catchment or add stations.
@@ -46,9 +53,11 @@ water temperature are imported. File numbers are discovered from eHYD's
 catalogue, not hardcoded. No API key is required.
 
 All discovered stations appear on the map, including closed stations and lake
-gauges without discharge. Clicking markers toggles the same multi-selection used
-by the chart's station dropdown. Choose a measurement and inclusive date range.
-Chart selection is independent of sync selection and initially empty.
+gauges without discharge. Green markers indicate selected stations; red markers
+indicate excluded stations, independently of sync success or official closure.
+Markers are informational and do not change selection. The table checkboxes
+control both syncing and chart display; there is no separate chart selector.
+Choose a measurement and inclusive date range.
 The range spans **365 days ending at the
 latest stored non-missing discharge date**, not today. Before the first import
 the range is empty. The **Latest 365 days** button restores this range.
@@ -56,15 +65,14 @@ the range is empty. The **Latest 365 days** button restores this range.
 Discovery and sync run in a background thread. You can continue viewing existing data.
 Overlapping discovery, sync and destructive actions are prevented. Progress, the last 20
 run summaries, and the latest run's per-station/series results are displayed.
-All run and item history remains in the database until **Clear data** is used.
+Run and item history remains until **Clear data** or catchment reload is used.
 
 ### Excluding stations and clearing data
 
-- **Apply selection** asks for confirmation before deselecting previously selected
-  stations or removing stored data. Confirming deletes their observations and
-  downloaded CSVs, while keeping station metadata and previous sync-history entries.
-  Cancelling leaves saved selections and data unchanged. Checkbox edits alone do
-  not change stored selections or remove data.
+- Checking or unchecking a station immediately saves the choice and updates the
+  map and chart. Unchecking excludes it from future syncing but retains stored
+  observations, CSVs and history. Rechecking displays stored data without a download.
+  Selection controls are unavailable while discovery or syncing is running.
 - Excluded stations appear **red** on the map. This is separate from the official
   closure flag displayed in the table. Closed stations can be selected manually;
   there is no hardcoded cutoff at Federaun.
@@ -73,8 +81,7 @@ All run and item history remains in the database until **Clear data** is used.
   discovery history, and saved sync selections are retained. The next sync can
   repopulate selected stations.
 - Existing databases are migrated without dropping station metadata. Legacy
-  stations start unchecked; any legacy measurements are retained until applying
-  a selection (with deletion confirmation) or clearing data.
+  stations start unchecked; legacy measurements remain until clearing or reloading.
 
 ## Local storage and updates
 
@@ -83,7 +90,8 @@ Set `FLOWMORROW_DATA_DIR` to use another directory. Run only one app process per
 data directory; DuckDB owns its process-level file lock.
 
 Tables: `stations`, `series`, `observations`, `sync_runs`, `sync_items`,
-`discovery_runs`. Station sync choices are persisted in `stations.sync_enabled`.
+`discovery_runs`, `discovery_events`. Station sync choices are persisted in
+`stations.sync_enabled`.
 Observations are keyed by series and published interval-start date. Each fully
 validated CSV replaces that series' complete snapshot transactionally, including
 explicit gaps and withdrawn dates. Repeated syncs do not duplicate observations.

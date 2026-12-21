@@ -93,6 +93,29 @@ summary { cursor: pointer; margin: 20px 0 12px; }
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; }
 button.danger { background: #b83c30; }
 #discovery-status { padding: 8px 0; font-size: 13px; }
+#discovery-log {
+    max-height: 300px; overflow-y: auto; white-space: pre-wrap;
+    overflow-wrap: anywhere; padding: 16px 18px; margin: 0;
+    border-top: 1px solid #e3e8ee; background: #f8fafc;
+    color: #355062; font-size: 12px; line-height: 1.8;
+}
+.reload-panel { box-shadow: none; }
+.reload-description { margin: 0 0 14px; color: #647687; font-size: 13px; line-height: 1.6; }
+.reload-button {
+    background: #172b3a; font-weight: 600; line-height: 1.5;
+    padding: 11px 18px; transition: background .15s ease;
+}
+.reload-button:hover:not(:disabled) { background: #28485d; }
+.reload-button:focus-visible { outline: 3px solid #80c4cb; outline-offset: 3px; }
+#discovery-log-panel {
+    margin-top: 18px; border: 1px solid #e3e8ee;
+    border-radius: 8px; overflow: hidden;
+}
+#discovery-log-panel summary {
+    margin: 0; padding: 12px 18px; color: #647687;
+    font-size: 12px; font-weight: 600;
+}
+#discovery-log-panel[open] summary { color: #172b3a; }
 #action-status { padding: 8px 0; font-size: 13px; color: #355a65; }
 .river-selector { width: min(460px, 100%); display: flex; align-items: center; gap: 10px; }
 .river-selector > :first-child { flex: 1; min-width: 180px; }

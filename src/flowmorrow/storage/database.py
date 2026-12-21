@@ -56,6 +56,10 @@ class Database:
                 id VARCHAR PRIMARY KEY, started_at VARCHAR, finished_at VARCHAR,
                 status VARCHAR, message VARCHAR
             );
+            CREATE TABLE IF NOT EXISTS discovery_events (
+                id VARCHAR PRIMARY KEY, run_id VARCHAR, created_at VARCHAR,
+                message VARCHAR
+            );
         """)
         # Additive migration for databases created before user-controlled syncing.
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS sync_enabled BOOLEAN DEFAULT false")
@@ -250,26 +254,24 @@ class Database:
             if not selected <= known:
                 raise ValueError("Selection contains unknown stations; refresh the table")
             deselected = set(self.enabled_ids()) - selected
-            # Also remove legacy imports for unchecked stations after migration.
-            to_remove = known - selected
-            with self._remove_archives(to_remove), self.transaction() as con:
-                for sid in to_remove:
-                    con.execute("""
-                        DELETE FROM observations WHERE series_id IN
-                            (SELECT id FROM series WHERE station_id=?)
-                    """, [sid])
-                    con.execute("""
-                        UPDATE series SET metadata=NULL, archive_path=NULL,
-                            checksum=NULL, last_success=NULL WHERE station_id=?
-                    """, [sid])
-                    con.execute("""
-                        UPDATE stations SET status=CASE WHEN catalog_available
-                            THEN 'unsynced' ELSE 'unavailable' END WHERE id=?
-                    """, [sid])
+            with self.transaction() as con:
                 con.execute("UPDATE stations SET sync_enabled=false")
                 for sid in selected:
                     con.execute("UPDATE stations SET sync_enabled=true WHERE id=?", [sid])
             return len(deselected)
+
+    def reset_catchment(self):
+        """Reset the supported Gail catalogue and all associated data and logs."""
+        with self.lock, self._remove_archives(), self.transaction() as con:
+            for table in ("observations", "sync_items", "sync_runs", "series",
+                          "stations", "discovery_events", "discovery_runs"):
+                con.execute(f"DELETE FROM {table}")
+
+    def log_discovery(self, run_id, message):
+        with self.transaction() as con:
+            con.execute("INSERT INTO discovery_events VALUES (?, ?, ?, ?)",
+                        [uuid4().hex, run_id, now(), message])
+            con.execute("UPDATE discovery_runs SET message=? WHERE id=?", [message, run_id])
 
     def clear_measurements(self):
         with self.lock, self._remove_archives(), self.transaction() as con:

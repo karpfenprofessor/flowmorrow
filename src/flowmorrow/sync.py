@@ -26,11 +26,19 @@ class SyncManager:
     def discover_now(self):
         return self._begin_discovery(background=False)
 
-    def _begin_discovery(self, background, automatic=False):
+    def reload_stations(self, river, background=True):
+        # Reject unsupported rivers before any destructive operation.
+        if river != "gail":
+            raise ValueError("Only the Gail catchment is currently supported")
+        return self._begin_discovery(background=background, reset=True)
+
+    def _begin_discovery(self, background, automatic=False, reset=False):
         if not self.guard.acquire(blocking=False):
             return False
         try:
             db = self.database
+            if reset:
+                db.reset_catchment()
             if automatic and (db.query("SELECT id FROM stations LIMIT 1")
                               or db.query("SELECT id FROM discovery_runs LIMIT 1")):
                 self.guard.release()
@@ -38,6 +46,9 @@ class SyncManager:
             run_id = uuid4().hex
             db.execute("INSERT INTO discovery_runs VALUES (?, ?, NULL, 'running', ?)",
                        [run_id, now(), "Discovering Gail catchment stations…"])
+            if reset:
+                db.log_discovery(run_id, "Cleared previous data, CSVs, station selections and logs.")
+            db.log_discovery(run_id, "Querying available stations in the Gail catchment area…")
             if background:
                 Thread(target=self._discover, args=(run_id,), daemon=True).start()
         except BaseException:
@@ -54,14 +65,19 @@ class SyncManager:
             client = self.client_factory()
             stations = client.discover()
             db.save_stations(stations)
+            db.log_discovery(run_id, f"Found {len(stations)} stations in the catchment area.")
             errors = []
             for index, station in enumerate(stations, 1):
-                db.execute("UPDATE discovery_runs SET message=? WHERE id=?", [
-                    f"Checking measurements {index}/{len(stations)}: {station['name']}", run_id])
+                db.log_discovery(
+                    run_id, f"Checking measurements {index}/{len(stations)}: {station['name']}")
                 try:
-                    db.save_series(station["id"], client.series(station["id"]))
+                    products = client.series(station["id"])
+                    db.save_series(station["id"], products)
+                    db.log_discovery(
+                        run_id, f"{station['name']}: {len(products)} measurement series available.")
                 except Exception as exc:
                     errors.append(f"{station['name']}: {exc}")
+                    db.log_discovery(run_id, f"Error checking {station['name']}: {exc}")
             status = "partial" if errors else "success"
             message = (f"{len(stations)} stations discovered; new stations start unselected."
                        + (" Catalogue errors: " + "; ".join(errors) if errors else ""))
@@ -76,6 +92,7 @@ class SyncManager:
                         pass
             finally:
                 try:
+                    db.log_discovery(run_id, f"Discovery {status}: {message}")
                     db.execute("""
                         UPDATE discovery_runs SET finished_at=?, status=?, message=? WHERE id=?
                     """, [now(), status, message, run_id])

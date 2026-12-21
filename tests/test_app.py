@@ -23,8 +23,7 @@ class AppLayoutTests(unittest.TestCase):
         app = self.app()
         header = app.layout.children[0]
         title, selector = header.children
-        dropdown, refresh = selector.children
-        self.assertEqual(refresh.id, "refresh-stations")
+        (dropdown,) = selector.children
 
         self.assertEqual(title.children[0], "Flowmorrow")
         self.assertEqual(dropdown.id, "river-selector")
@@ -73,7 +72,20 @@ class AppLayoutTests(unittest.TestCase):
                 if result is not None:
                     return result
             return None
-        self.assertEqual(find(app.layout, "station-selector").value, [])
+        self.assertIsNone(find(app.layout, "station-selector"))
+        self.assertIsNone(find(app.layout, "apply-selection"))
+        self.assertEqual(find(app.layout, "sync-stations-table").selected_row_ids, [])
+        reload_button = find(app.layout, "refresh-stations")
+        self.assertEqual(reload_button.children, "Reload Available Stations in Catchment Area")
+        tabs = find(app.layout, "main-tabs")
+        main = tabs.children[0].children[0]
+        self.assertEqual(main.children[0].children[1].id, "refresh-stations")
+        log_panel = find(main.children[0], "discovery-log-panel")
+        self.assertFalse(log_panel.open)
+        self.assertTrue(log_panel.hidden)
+        self.assertEqual(find(log_panel, "discovery-log").children, "")
+        self.assertIsNotNone(find(log_panel, "discovery-log"))
+        self.assertIsNotNone(find(log_panel, "discovery-status"))
         self.assertIsNone(find(app.layout, "chart-dates").end_date)
         self.assertEqual(len(app.callback_map), 7)
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
