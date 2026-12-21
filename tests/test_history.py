@@ -1,0 +1,392 @@
+"""Offline contract, storage, sync and figure regression tests."""
+
+from datetime import date
+from tempfile import TemporaryDirectory
+from threading import Event
+import unittest
+from unittest.mock import Mock, patch
+
+from flowmorrow.providers.ehyd import (
+    EhydClient, basin_geometry, parse_csv, regular_observations,
+)
+from flowmorrow.storage.database import Database
+from flowmorrow.sync import SyncManager
+from flowmorrow.app.views import chart, station_map
+
+
+def csv_body(station="1", unit="m³/s", rows=None):
+    rows = rows or ["01.01.2023 00:00:00;1,5", "02.01.2023 00:00:00;Lücke",
+                    "31.12.2023 00:00:00;2,5", "01.01.2024 00:00:00;Lücke"]
+    return (f"Messstelle: ;Example\nHZB-Nummer: ;{station}\nEinheit: ;[{unit}]\n"
+            "Werte:\n" + "\n".join(rows)).encode("cp1252")
+
+
+def station(sid="1"):
+    return dict(id=sid, name=f"Station {sid}", watercourse="Tributary",
+                lon=13.0, lat=46.6, closed=False, basin_id="901870010", metadata={})
+
+
+def series(sid="1"):
+    return dict(id=f"{sid}:Q-Tagesmittel", station_id=sid, parameter="discharge",
+                frequency="daily", unit="m³/s", url="https://example.test/download",
+                filename=f"Q-Tagesmittel-{sid}.csv")
+
+
+class CSVTests(unittest.TestCase):
+    def test_legacy_encoding_decimal_comma_gap_and_boundary(self):
+        parsed = parse_csv(csv_body(), "1", "m³/s")
+        self.assertEqual(parsed.observations[0], (date(2023, 1, 1), 1.5))
+        self.assertIsNone(parsed.observations[1][1])
+        self.assertIsNone(parsed.observations[-1][1])
+
+    def test_utf8_and_negative_temperature(self):
+        body = csv_body(unit="°C", rows=["01.01.2023 00:00:00;-2,5"])
+        body = body.decode("cp1252").encode("utf-8-sig")
+        self.assertEqual(parse_csv(body, "1", "°C").observations[0][1], -2.5)
+
+    def test_invalid_files_rejected_before_import(self):
+        for body in (
+            b"<html>not a CSV</html>", b"error", csv_body(station="2"),
+            csv_body(unit="cm"), csv_body(rows=["bad;1"]),
+            csv_body(rows=["01.01.2023 00:00:00;NaN"]),
+            csv_body(rows=["01.01.2023 00:00:00;Lücke"]),
+            csv_body(rows=["01.01.2023 00:00:00;1", "01.01.2023 01:00:00;2"]),
+        ):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                parse_csv(body, "1", "m³/s")
+
+    def test_omitted_daily_and_monthly_dates_are_gaps(self):
+        rows = regular_observations([(date(2023, 1, 1), 1),
+                                     (date(2023, 1, 3), 2)], "daily")
+        self.assertEqual(rows[1], (date(2023, 1, 2), None))
+        rows = regular_observations([(date(2023, 1, 1), 1),
+                                     (date(2023, 3, 1), 2)], "monthly")
+        self.assertEqual(rows[1], (date(2023, 2, 1), None))
+
+    def test_nested_catalogue_and_variable_file_numbers(self):
+        client = EhydClient()
+        self.addCleanup(client.close)
+        response = Mock()
+        response.json.return_value = [{"data": [{"tag": "dl_mstfiles", "data": {
+            "fileData": [
+                {"fileName": "Q-Tagesmittel-1.csv", "fileNr": 12},
+                {"fileName": "Q-Monatsmaxima-1.csv", "fileNr": 4},
+                {"fileName": "WT-Monatsmittel-1.csv", "fileNr": 7},
+            ]}}]}]
+        with patch.object(client, "get", return_value=response):
+            result = client.series("1")
+        self.assertEqual(len(result), 2)
+        self.assertTrue(result[0]["url"].endswith("file=12"))
+        self.assertEqual(result[1]["frequency"], "monthly")
+
+    def test_html_or_non_attachment_download_rejected(self):
+        client = EhydClient()
+        self.addCleanup(client.close)
+        response = Mock(headers={"content-type": "text/html"})
+        with patch.object(client, "get", return_value=response), self.assertRaises(ValueError):
+            client.download(series())
+
+    def test_basin_axis_order_and_holes(self):
+        body = b"""<root xmlns:gml="http://www.opengis.net/gml/3.2">
+        <gml:PolygonPatch><gml:exterior><gml:LinearRing><gml:posList>
+        46 12 46 14 48 14 48 12 46 12
+        </gml:posList></gml:LinearRing></gml:exterior>
+        <gml:interior><gml:LinearRing><gml:posList>
+        46.5 12.5 46.5 13 47 13 47 12.5 46.5 12.5
+        </gml:posList></gml:LinearRing></gml:interior>
+        </gml:PolygonPatch></root>"""
+        from shapely.geometry import Point
+        geometry = basin_geometry(body)
+        self.assertTrue(geometry.covers(Point(13.5, 47.5)))
+        self.assertFalse(geometry.covers(Point(12.7, 46.7)))
+
+
+class FakeClient:
+    def __init__(self):
+        self.body = csv_body()
+        self.fail = False
+
+    def discover(self):
+        return [station(), station("2")]
+
+    def series(self, sid):
+        return [series(sid)] if sid == "1" else []
+
+    def download(self, descriptor):
+        if self.fail:
+            raise ValueError("CSV not downloadable")
+        return self.body
+
+    def close(self):
+        pass
+
+
+class StorageSyncTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.db = Database(self.temp.name)
+        self.client = FakeClient()
+        self.manager = SyncManager(self.db, lambda: self.client)
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self.db.close)
+        self.manager.discover_now()
+        self.manager.apply_selection(["1", "2"])
+
+    def test_sync_persistence_latest_range_and_unavailable_map_station(self):
+        self.manager.sync_now()
+        self.assertEqual(self.db.default_range(), ("2023-01-01", "2023-12-31"))
+        stations = self.db.stations()
+        self.assertEqual(len(stations), 2)
+        self.assertEqual(stations[1]["status"], "unavailable")
+        self.assertEqual(stations[0]["last_discharge"], date(2023, 12, 31))
+        self.assertEqual(self.db.query("SELECT status FROM sync_runs")[0]["status"], "success")
+        self.assertEqual(len(list(self.db.archives.glob("*.csv"))), 1)
+        self.db.close()
+        self.db = Database(self.temp.name)
+        # Cleanup registered above holds the old bound method; close the reopened DB.
+        self.addCleanup(self.db.close)
+        self.assertEqual(self.db.default_range()[1], "2023-12-31")
+
+    def test_idempotent_resync_corrections_and_latest_archive_only(self):
+        self.manager.sync_now()
+        self.manager.sync_now()
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+        self.assertEqual(len(list(self.db.archives.glob("*.csv"))), 1)
+        self.client.body = csv_body(rows=[
+            "01.01.2023 00:00:00;4,5", "02.01.2023 00:00:00;6,5",
+            "03.01.2023 00:00:00;9,5",
+        ])
+        self.manager.sync_now()
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 3)
+        self.assertEqual(self.db.query("SELECT value FROM observations ORDER BY day")[0]["value"], 4.5)
+        item = self.db.query("""
+            SELECT inserted, updated FROM sync_items WHERE series_id IS NOT NULL
+            ORDER BY started_at DESC LIMIT 1
+        """)[0]
+        self.assertEqual(item, {"inserted": 1, "updated": 2})
+        self.assertEqual(len(list(self.db.archives.glob("*.csv"))), 1)
+        self.assertEqual(len(self.db.query("SELECT * FROM sync_runs")), 3)
+
+    def test_failures_preserve_values_archive_and_other_stations(self):
+        self.manager.sync_now()
+        original = list(self.db.archives.glob("*.csv"))[0].read_bytes()
+        self.client.fail = True
+        self.manager.sync_now()
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+        self.assertEqual(list(self.db.archives.glob("*.csv"))[0].read_bytes(), original)
+        self.assertEqual(self.db.stations()[0]["status"], "failed")
+        self.assertEqual(self.db.stations()[1]["status"], "unavailable")
+        self.assertEqual(self.db.query("""
+            SELECT status FROM sync_runs ORDER BY started_at DESC LIMIT 1
+        """)[0]["status"], "partial")
+
+    def test_malformed_csv_preserves_existing_snapshot(self):
+        self.manager.sync_now()
+        self.client.body = b"<html>error</html>"
+        self.manager.sync_now()
+        self.assertEqual(self.db.default_range()[1], "2023-12-31")
+        self.assertEqual(len(list(self.db.archives.glob("*.csv"))), 1)
+
+    def test_transaction_rolls_back_on_invalid_import(self):
+        self.manager.sync_now()
+        parsed = parse_csv(csv_body(), "1", "m³/s")
+        with patch.object(self.db, "connection", wraps=self.db.connection) as con:
+            def execute(sql, params=None):
+                if "INSERT INTO observations SELECT" in sql:
+                    raise ValueError("simulated write error")
+                return self.db_connection.execute(sql, params or [])
+            self.db_connection = self.db.connection._mock_wraps
+            con.execute.side_effect = execute
+            with self.assertRaises(ValueError):
+                self.db.import_values(series(), parsed, "test", "x", "hash")
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+
+    def test_removed_station_kept_but_marked_unavailable(self):
+        self.manager.sync_now()
+        self.db.save_stations([station("2")])
+        retained = next(s for s in self.db.stations() if s["id"] == "1")
+        self.assertEqual(retained["status"], "unavailable")
+        self.assertEqual(retained["discharge_available"], 0)
+        self.assertEqual(retained["last_discharge"], date(2023, 12, 31))
+
+    def test_selector_parameter_date_filter_and_chart_gap(self):
+        self.manager.sync_now()
+        self.assertEqual(self.db.chart_series([], "discharge", "2023-01-01", "2023-12-31"), [])
+        rows = self.db.chart_series(["1"], "discharge", "2023-01-01", "2023-01-02")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(self.db.chart_series(["1"], "water_temperature", "2023-01-01", "2023-12-31"), [])
+        figure = chart(rows, "discharge", "2023-01-01", "2023-01-02")
+        self.assertFalse(figure.data[0].connectgaps)
+        self.assertIsNone(figure.data[0].y[1])
+        self.assertEqual(sum(len(trace.lat) for trace in station_map(self.db.stations(), []).data), 2)
+
+    def test_overlapping_sync_prevented(self):
+        entered, release = Event(), Event()
+        original = self.client.download
+        def wait_download(descriptor):
+            entered.set()
+            release.wait(10)
+            return original(descriptor)
+        self.client.download = wait_download
+        self.assertTrue(self.manager.start())
+        self.assertTrue(entered.wait(5))
+        self.assertFalse(self.manager.start())
+        self.assertFalse(self.manager.start_discovery())
+        with self.assertRaises(RuntimeError):
+            self.manager.clear_data()
+        with self.assertRaises(RuntimeError):
+            self.manager.apply_selection([])
+        release.set()
+        # Acquiring the guard waits for worker completion without polling.
+        self.assertTrue(self.manager.guard.acquire(timeout=10))
+        self.manager.guard.release()
+
+    def test_discovery_failure_recorded(self):
+        self.client.discover = Mock(side_effect=RuntimeError("Network unavailable"))
+        self.manager.discover_now()
+        self.assertEqual(self.db.query("""
+            SELECT status FROM discovery_runs ORDER BY started_at DESC LIMIT 1
+        """)[0]["status"], "failed")
+
+    def test_restart_marks_unfinished_runs_interrupted(self):
+        self.db.start_run()
+        self.db.close()
+        self.db = Database(self.temp.name)
+        self.addCleanup(self.db.close)
+        self.assertEqual(self.db.query("SELECT status FROM sync_runs")[0]["status"], "interrupted")
+
+    def test_deselection_deletes_measurements_and_csv_but_preserves_history(self):
+        self.manager.sync_now()
+        self.manager.apply_selection(["2"])
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 0)
+        self.assertEqual(list(self.db.archives.iterdir()), [])
+        self.assertEqual(self.db.enabled_ids(), ["2"])
+        self.assertEqual(len(self.db.query("SELECT * FROM sync_runs")), 1)
+        self.assertEqual(len(self.db.stations()), 2)
+        self.assertIsNone(self.db.query("SELECT archive_path FROM series")[0]["archive_path"])
+        self.manager.apply_selection(["1", "2"])
+        self.manager.sync_now()
+        self.assertEqual(self.db.default_range()[1], "2023-12-31")
+
+    def test_clear_retains_catalogue_and_selection_but_removes_all_sync_data(self):
+        self.manager.sync_now()
+        self.manager.clear_data()
+        for table in ("observations", "sync_items", "sync_runs"):
+            self.assertEqual(self.db.query(f"SELECT count(*) n FROM {table}")[0]["n"], 0)
+        self.assertEqual(list(self.db.archives.iterdir()), [])
+        self.assertEqual(self.db.enabled_ids(), ["1", "2"])
+        self.assertEqual(len(self.db.stations()), 2)
+        self.assertEqual(len(self.db.query("SELECT * FROM series")), 1)
+        self.assertEqual(len(self.db.query("SELECT * FROM discovery_runs")), 1)
+        self.assertEqual(self.db.default_range(), (None, None))
+        self.manager.sync_now()
+        self.assertIsNotNone(self.db.default_range()[1])
+
+    def test_failed_deselection_restores_csvs_database_and_selection(self):
+        self.manager.sync_now()
+        original_files = sorted(p.name for p in self.db.archives.iterdir())
+        connection = self.db.connection
+        with patch.object(self.db, "connection", wraps=connection) as con:
+            def execute(sql, params=None):
+                if "DELETE FROM observations" in sql:
+                    raise ValueError("simulated database failure")
+                return connection.execute(sql, params or [])
+            con.execute.side_effect = execute
+            with self.assertRaises(ValueError):
+                self.manager.apply_selection([])
+        self.assertEqual(self.db.enabled_ids(), ["1", "2"])
+        self.assertEqual(sorted(p.name for p in self.db.archives.iterdir()), original_files)
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+
+    def test_clear_only_removes_generated_csv_files(self):
+        self.manager.sync_now()
+        unrelated = self.db.archives / "personal-notes.csv"
+        unrelated.write_text("Do not remove")
+        self.manager.clear_data()
+        self.assertEqual(list(self.db.archives.iterdir()), [unrelated])
+
+    def test_measurement_sync_never_discovers_stations(self):
+        self.client.discover = Mock(side_effect=AssertionError("Must not discover during sync"))
+        self.manager.sync_now()
+        self.client.discover.assert_not_called()
+        self.assertEqual(self.db.query("SELECT status FROM sync_runs")[0]["status"], "success")
+
+    def test_refresh_preserves_selections_and_new_stations_start_unselected(self):
+        self.client.discover = Mock(return_value=[station(), station("2"), station("3")])
+        self.manager.discover_now()
+        self.assertEqual(self.db.enabled_ids(), ["1", "2"])
+        self.assertFalse(next(s for s in self.db.stations() if s["id"] == "3")["sync_enabled"])
+        self.assertFalse(self.manager.start_discovery(automatic=True))
+
+    def test_selection_persisted_after_restart(self):
+        self.manager.apply_selection(["1"])
+        self.db.close()
+        self.db = Database(self.temp.name)
+        self.addCleanup(self.db.close)
+        self.assertEqual(self.db.enabled_ids(), ["1"])
+
+    def test_excluded_stations_are_red_even_when_officially_active(self):
+        self.manager.apply_selection([])
+        figure = station_map(self.db.stations(), [])
+        self.assertEqual(len(figure.data), 1)
+        self.assertEqual(figure.data[0].name, "Excluded")
+        self.assertEqual(figure.data[0].marker.color, "#c24132")
+        self.assertEqual(len(figure.data[0].lat), 2)
+
+
+class FirstDiscoveryTests(unittest.TestCase):
+    def test_discovery_only_populates_catalogue_with_all_stations_unselected(self):
+        with TemporaryDirectory() as directory:
+            db = Database(directory)
+            self.addCleanup(db.close)
+            client = FakeClient()
+            client.download = Mock(side_effect=AssertionError("Discovery must not download CSVs"))
+            manager = SyncManager(db, lambda: client)
+            manager.discover_now()
+            self.assertEqual(db.enabled_ids(), [])
+            self.assertEqual(len(db.stations()), 2)
+            self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 0)
+            self.assertEqual(len(db.query("SELECT * FROM series")), 1)
+            self.assertEqual(list(db.archives.iterdir()), [])
+            manager.sync_now()
+            client.download.assert_not_called()
+            self.assertEqual(db.query("SELECT status FROM sync_runs")[0]["status"], "success")
+            db.close()
+
+    def test_failed_first_discovery_requires_explicit_retry(self):
+        with TemporaryDirectory() as directory:
+            db = Database(directory)
+            client = FakeClient()
+            client.discover = Mock(side_effect=RuntimeError("Offline"))
+            manager = SyncManager(db, lambda: client)
+            try:
+                self.assertTrue(manager.start_discovery(automatic=True))
+                self.assertTrue(manager.guard.acquire(timeout=10))
+                manager.guard.release()
+                self.assertFalse(manager.start_discovery(automatic=True))
+                self.assertEqual(client.discover.call_count, 1)
+                self.assertTrue(manager.discover_now())
+                self.assertEqual(client.discover.call_count, 2)
+            finally:
+                db.close()
+
+    def test_migration_adds_unselected_flag_without_dropping_existing_metadata(self):
+        import duckdb
+        from pathlib import Path
+        with TemporaryDirectory() as directory:
+            con = duckdb.connect(str(Path(directory) / "flowmorrow.duckdb"))
+            con.execute("""CREATE TABLE stations (
+                id VARCHAR PRIMARY KEY, name VARCHAR, watercourse VARCHAR,
+                lon DOUBLE, lat DOUBLE, closed BOOLEAN, basin_id VARCHAR,
+                metadata VARCHAR, discovered_at VARCHAR, status VARCHAR
+            )""")
+            con.execute("INSERT INTO stations VALUES ('1','Old station','Gail',13,46,false,'x','{}','x','synced')")
+            con.close()
+            db = Database(directory)
+            try:
+                self.assertEqual(db.enabled_ids(), [])
+                self.assertEqual(db.stations()[0]["name"], "Old station")
+                db.save_stations([station()])
+                self.assertEqual(db.enabled_ids(), [])
+            finally:
+                db.close()

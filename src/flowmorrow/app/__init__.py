@@ -1,44 +1,309 @@
-"""Browser UI for Flowmorrow."""
+"""Historical measurements UI with independent discovery and sync selection."""
 
-from dash import Dash, dcc, html
+from datetime import date, timedelta
+from uuid import uuid4
+
+from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_update
 
 from flowmorrow import __version__
+from flowmorrow.app.views import PARAMETERS, chart, station_map
+from flowmorrow.storage.database import Database
+from flowmorrow.sync import SyncManager
 
 
-def create_app() -> Dash:
-    """Create the local application with an empty, responsive home screen."""
+def create_app(database=None, sync_manager=None) -> Dash:
+    """Create the viewer; discovery begins on the first browser visit, not import."""
+    database = database or Database()
+    manager = sync_manager or SyncManager(database)
     app = Dash(__name__, title="Flowmorrow", update_title=None)
-    app.layout = html.Div(
-        [
-            html.Header(
-                [
-                    html.H1(
-                        [
-                            "Flowmorrow",
-                            html.Span(
-                                f"v{__version__.removesuffix('.0')}",
-                                className="app-version",
-                                title=f"Version {__version__}",
-                            ),
-                        ],
-                        className="app-name",
-                    ),
-                    html.Div(
-                        [
-                            dcc.Dropdown(
-                                id="river-selector",
-                                options=[],
-                                value=None,
-                                placeholder="Select a river",
-                            ),
-                        ],
-                        className="river-selector",
-                    ),
-                ],
-                className="app-header",
-            ),
-            html.Main(className="content-grid"),
-        ],
-        className="app-shell",
+    app.flowmorrow_database = database
+    app.flowmorrow_sync = manager
+    start, end = database.default_range()
+    app.layout = html.Div([
+        html.Header([
+            html.H1([
+                "Flowmorrow",
+                html.Span(f"v{__version__.removesuffix('.0')}", className="app-version",
+                          title=f"Version {__version__}"),
+            ], className="app-name"),
+            html.Div([
+                dcc.Dropdown(id="river-selector", options=[{"label": "Gail", "value": "gail"}],
+                             value="gail", clearable=False, placeholder="Select a river"),
+                html.Button("Refresh stations", id="refresh-stations", n_clicks=0,
+                            className="secondary"),
+            ], className="river-selector"),
+        ], className="app-header"),
+        dcc.Tabs(id="main-tabs", value="historical", children=[
+            dcc.Tab(label="Historical Measurements", value="historical", children=[
+                html.Main([
+                    html.Section([
+                        html.Div([
+                            html.Div([
+                                html.H2("Gail catchment stations"),
+                                html.P("Check stations to enable syncing. Map/chart selection is separate.",
+                                       className="muted"),
+                            ]),
+                            html.Div([
+                                html.Button("Apply selection", id="apply-selection", n_clicks=0),
+                                html.Button("Sync measurements", id="sync-button", n_clicks=0),
+                                html.Button("Clear data", id="clear-data", n_clicks=0,
+                                            className="danger"),
+                            ], className="button-row"),
+                        ], className="section-heading"),
+                        html.Div(id="discovery-status", role="status"),
+                        html.Div(id="action-status", role="status"),
+                        html.Div(id="sync-status", role="status"),
+                        html.P("All new stations start unchecked. Apply saves your choices. "
+                               "Unchecking a station deletes its measurements and CSVs after confirmation. "
+                               "Officially closed stations can be selected manually.",
+                               className="muted"),
+                        dash_table.DataTable(
+                            id="sync-stations-table",
+                            columns=[
+                                {"name": "Station", "id": "name"},
+                                {"name": "HZB ID", "id": "id"},
+                                {"name": "Watercourse", "id": "watercourse"},
+                                {"name": "Official status", "id": "official_status"},
+                                {"name": "Catalogue", "id": "catalogue"},
+                                {"name": "Available measurements", "id": "measurements"},
+                                {"name": "Stored discharge coverage", "id": "coverage"},
+                                {"name": "Stored rows", "id": "stored_rows", "type": "numeric"},
+                                {"name": "Last successful sync (UTC)", "id": "last_success"},
+                            ],
+                            data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
+                            sort_action="native", page_action="none",
+                            style_table={"overflowX": "auto", "maxHeight": "420px", "overflowY": "auto"},
+                            fixed_rows={"headers": True},
+                            style_cell={"textAlign": "left", "fontFamily": "inherit",
+                                        "fontSize": 12, "padding": "9px", "whiteSpace": "normal",
+                                        "height": "auto", "minWidth": "90px", "maxWidth": "260px"},
+                            style_header={"fontWeight": "600", "backgroundColor": "#edf3f6"},
+                        ),
+                    ], className="panel station-panel"),
+                    html.Section([
+                        html.H2("Station map"),
+                        html.P("Red: excluded from sync. Click markers to toggle chart selection.",
+                               className="muted"),
+                        dcc.Graph(id="station-map", figure=station_map([], [])),
+                        html.P("Station data: eHYD / BMLUK. Catchment: NGP 2021, "
+                               "BMLUK / Umweltbundesamt (CC BY 4.0). "
+                               "Map: © OpenStreetMap contributors.",
+                               className="muted attribution"),
+                    ], className="panel"),
+                    html.Section([
+                        html.H2("Chart viewer"),
+                        html.Label("Chart stations", htmlFor="station-selector"),
+                        dcc.Dropdown(id="station-selector", options=[], value=[], multi=True,
+                                     placeholder="Choose stations or click the map"),
+                        html.Div([
+                            html.Div([
+                                html.Label("Measurement", htmlFor="parameter-selector"),
+                                dcc.Dropdown(id="parameter-selector", value="discharge",
+                                             clearable=False, options=[
+                                                 {"label": title, "value": key}
+                                                 for key, (title, _) in PARAMETERS.items()
+                                             ]),
+                            ]),
+                            html.Div([
+                                html.Label("Date range (inclusive)"),
+                                dcc.DatePickerRange(id="chart-dates", start_date=start,
+                                                    end_date=end, display_format="YYYY-MM-DD"),
+                                html.Button("Latest 365 days", id="latest-range", n_clicks=0,
+                                            className="secondary"),
+                            ]),
+                        ], className="chart-controls"),
+                        html.P(id="coverage-label", className="muted"),
+                        dcc.Graph(id="discharge-chart", figure=chart([], "discharge", start, end)),
+                        html.P("Monthly temperature is labelled monthly. Gaps are not interpolated. "
+                               "Water levels may reflect historical gauge-datum changes.",
+                               className="muted"),
+                    ], className="panel"),
+                    html.Section([
+                        html.H2("Sync history"),
+                        html.Div(id="sync-history"),
+                        html.Details([html.Summary("Latest sync details"), html.Div(id="sync-details")]),
+                    ], className="panel history-panel"),
+                ], className="content-grid"),
+            ]),
+        ]),
+        dcc.Store(id="sync-request"),
+        dcc.Store(id="pending-action"),
+        dcc.Store(id="table-baseline"),
+        dcc.Store(id="stations-data", data=[]),
+        dcc.Store(id="latest-discharge-date", data=end),
+        dcc.ConfirmDialog(id="data-confirm"),
+        dcc.Interval(id="sync-poll", interval=2000, n_intervals=0),
+    ], className="app-shell")
+
+    @app.callback(
+        Output("sync-request", "data"), Output("action-status", "children"),
+        Output("data-confirm", "displayed"), Output("data-confirm", "message"),
+        Output("pending-action", "data"),
+        Input("river-selector", "value"), Input("refresh-stations", "n_clicks"),
+        Input("sync-button", "n_clicks"), Input("apply-selection", "n_clicks"),
+        Input("clear-data", "n_clicks"), Input("data-confirm", "submit_n_clicks"),
+        Input("data-confirm", "cancel_n_clicks"),
+        State("sync-stations-table", "selected_row_ids"), State("pending-action", "data"),
     )
+    def actions(_river, _refresh, _sync, _apply, _clear, _submit, _cancel, selected, pending):
+        trigger = ctx.triggered_id
+        token = uuid4().hex
+        try:
+            if trigger in (None, "river-selector"):
+                manager.start_discovery(automatic=True)
+                return token, "", False, "", None
+            if trigger == "refresh-stations":
+                accepted = manager.start_discovery()
+                message = "Refreshing station catalogue…" if accepted else "Another operation is running."
+            elif trigger == "sync-button":
+                accepted = manager.start()
+                message = "Sync started for saved selections." if accepted else "Another operation is running."
+            elif trigger == "clear-data":
+                return (no_update, "", True,
+                        "Delete ALL stored observations, downloaded CSVs and measurement sync history? "
+                        "Station metadata and saved sync selections will be retained.",
+                        {"kind": "clear"})
+            elif trigger == "apply-selection":
+                selected = sorted(selected or [])
+                removals = [s for s in database.stations()
+                            if s["id"] not in selected and (s["sync_enabled"] or s["stored_rows"])]
+                if removals:
+                    return (no_update, "", True,
+                            "Apply selection and delete stored measurements and CSVs for: "
+                            + ", ".join(s["name"] for s in removals)
+                            + "? Station metadata and sync history will be retained.",
+                            {"kind": "selection", "selected": selected})
+                manager.apply_selection(selected)
+                message = "Sync selection saved."
+            elif trigger == "data-confirm":
+                if ctx.triggered[0]["prop_id"].endswith("cancel_n_clicks") or not pending:
+                    return no_update, "Cancelled. Saved data and selections are unchanged.", False, "", None
+                if pending["kind"] == "clear":
+                    manager.clear_data()
+                    message = "All measurements, CSVs and sync history cleared. Station selections retained."
+                else:
+                    manager.apply_selection(pending["selected"])
+                    message = "Sync selection saved; deselected stations' measurements and CSVs removed."
+            else:
+                return (no_update,) * 5
+            return token, message, False, "", None
+        except Exception as exc:
+            return token, f"Could not complete operation: {exc}", False, "", None
+
+    @app.callback(
+        Output("stations-data", "data"), Output("station-selector", "options"),
+        Output("sync-status", "children"), Output("sync-button", "disabled"),
+        Output("latest-discharge-date", "data"), Output("sync-history", "children"),
+        Output("sync-details", "children"), Output("discovery-status", "children"),
+        Output("refresh-stations", "disabled"), Output("apply-selection", "disabled"),
+        Output("clear-data", "disabled"),
+        Input("sync-poll", "n_intervals"), Input("sync-request", "data"),
+        State("stations-data", "data"), State("latest-discharge-date", "data"),
+    )
+    def refresh(_ticks, _request, previous_stations, previous_latest):
+        stations = database.stations()
+        for station in stations:
+            for key in ("first_discharge", "last_discharge"):
+                if station[key] is not None:
+                    station[key] = station[key].isoformat()
+        options = [{"label": f"{s['name']} · {s['watercourse']} · {s['status']}",
+                    "value": s["id"]} for s in stations]
+        runs = database.query("SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT 20")
+        latest = runs[0] if runs else None
+        busy = manager.busy
+        status = f"{latest['status'].capitalize()}: {latest['message']}" if latest else (
+            "No measurement sync yet. Select stations, apply, then sync measurements.")
+        history = html.Table([
+            html.Thead(html.Tr([html.Th(x) for x in ("Started (UTC)", "Result", "Summary")])),
+            html.Tbody([html.Tr([html.Td(r["started_at"][:19]), html.Td(r["status"]),
+                                 html.Td(r["message"])]) for r in runs]),
+        ]) if runs else html.P("No sync history yet.", className="muted")
+        items = database.query("""
+            SELECT s.name, i.* FROM sync_items i LEFT JOIN stations s ON s.id=i.station_id
+            WHERE run_id=? ORDER BY started_at
+        """, [latest["id"]]) if latest else []
+        details = html.Table([
+            html.Thead(html.Tr([html.Th(x) for x in
+                                ("Station / series", "Result", "New", "Revised", "Error")])),
+            html.Tbody([html.Tr([
+                html.Td(f"{i['name']} / {i['series_id'] or 'catalogue'}"),
+                html.Td(i["status"]), html.Td(i["inserted"]), html.Td(i["updated"]),
+                html.Td(i["error"]),
+            ]) for i in items]),
+        ])
+        discovery = database.query("SELECT * FROM discovery_runs ORDER BY started_at DESC LIMIT 1")
+        discovery_status = (f"Discovery {discovery[0]['status']}: {discovery[0]['message']}"
+                            if discovery else "Station catalogue not yet discovered.")
+        latest_date = database.default_range()[1]
+        changed = stations != previous_stations
+        return (stations if changed else no_update, options if changed else no_update,
+                status, busy or not database.selected_stations(),
+                latest_date if latest_date != previous_latest else no_update,
+                history, details, discovery_status, busy, busy, busy)
+
+    @app.callback(
+        Output("sync-stations-table", "data"), Output("sync-stations-table", "selected_row_ids"),
+        Output("sync-stations-table", "selected_rows"), Output("table-baseline", "data"),
+        Input("stations-data", "data"), Input("sync-request", "data"),
+        State("table-baseline", "data"), State("sync-stations-table", "selected_row_ids"),
+    )
+    def station_table(stations, _request, baseline, draft):
+        rows = [{
+            "id": s["id"], "name": s["name"], "watercourse": s["watercourse"],
+            "official_status": "Closed" if s["closed"] else "Active",
+            "catalogue": "Available" if s["catalog_available"] else "Unavailable",
+            "measurements": s["measurements"] or "None offered / not verified",
+            "coverage": f"{s['first_discharge'] or '—'} → {s['last_discharge'] or '—'}",
+            "stored_rows": s["stored_rows"], "last_success": s["last_success"] or "—",
+        } for s in stations]
+        saved = sorted(s["id"] for s in stations if s["sync_enabled"])
+        ids = [s["id"] for s in stations]
+        # Metadata polling must not overwrite edits that haven't been applied.
+        current = {"saved": saved, "ids": ids}
+        if baseline is None or baseline["saved"] != saved:
+            selection = saved
+        elif baseline["ids"] != ids:
+            selection = [sid for sid in (draft or []) if sid in ids]
+        else:
+            return rows, no_update, no_update, no_update
+        return rows, selection, [i for i, sid in enumerate(ids) if sid in selection], current
+
+    @app.callback(Output("station-map", "figure"),
+                  Input("stations-data", "data"), Input("station-selector", "value"))
+    def update_map(stations, selected):
+        return station_map(stations, selected or [])
+
+    @app.callback(Output("station-selector", "value"),
+                  Input("station-map", "clickData"), State("station-selector", "value"),
+                  prevent_initial_call=True)
+    def toggle_station(click, selected):
+        if not click or not click.get("points"):
+            return no_update
+        station_id = click["points"][0].get("customdata")
+        if not station_id:
+            return no_update
+        selected = list(selected or [])
+        if station_id in selected:
+            selected.remove(station_id)
+        else:
+            selected.append(station_id)
+        return selected
+
+    @app.callback(Output("chart-dates", "start_date"), Output("chart-dates", "end_date"),
+                  Input("latest-discharge-date", "data"), Input("latest-range", "n_clicks"))
+    def latest_range(latest, _clicks):
+        if not latest:
+            return None, None
+        return (date.fromisoformat(latest) - timedelta(days=364)).isoformat(), latest
+
+    @app.callback(Output("discharge-chart", "figure"), Output("coverage-label", "children"),
+                  Input("station-selector", "value"), Input("parameter-selector", "value"),
+                  Input("chart-dates", "start_date"), Input("chart-dates", "end_date"),
+                  Input("latest-discharge-date", "data"), Input("stations-data", "data"))
+    def update_chart(selected, parameter, start, end, latest, _stations):
+        rows = database.chart_series(selected or [], parameter, start, end)
+        label = f"Latest stored discharge date: {latest}." if latest else (
+            "No discharge stored yet; the default range is set after the first successful sync.")
+        return chart(rows, parameter, start, end), label
+
     return app

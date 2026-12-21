@@ -9,7 +9,15 @@ description = "A lightweight local river discharge forecasting app."
 requires-python = ">=3.12"
 dependencies = [
     "dash>=2.18,<4",
+    "duckdb>=1.2,<2",
+    "httpx>=0.28,<1",
+    "pandas>=2.2,<4",
+    "shapely>=2.0,<3",
+    "plotly>=6,<7",
 ]
+
+[project.optional-dependencies]
+test = ["playwright>=1.50,<2"]
 
 [project.scripts]
 flowmorrow = "flowmorrow.cli:main"
