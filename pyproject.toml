@@ -11,6 +11,9 @@ dependencies = [
     "dash>=2.18,<4",
 ]
 
+[project.scripts]
+flowmorrow = "flowmorrow.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
