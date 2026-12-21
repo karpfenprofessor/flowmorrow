@@ -25,8 +25,8 @@ body {
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 16px;
-    min-height: 72px;
-    padding: 16px clamp(20px, 4vw, 48px);
+    min-height: 60px;
+    padding: 10px clamp(20px, 4vw, 48px);
     background: #ffffff;
     border-bottom: 1px solid #e3e8ee;
 }
@@ -111,7 +111,7 @@ body {
 
 /* Reserve a separate centered row when the title and selector would overlap. */
 @media (max-width: 1000px) {
-    .app-header { padding-bottom: 48px; }
+    .app-header { padding-bottom: 44px; }
     .global-activity { top: auto; bottom: 10px; transform: translateX(-50%); }
 }
 
