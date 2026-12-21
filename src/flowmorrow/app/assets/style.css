@@ -89,7 +89,9 @@ table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: lef
 th, td { padding: 9px; border-bottom: 1px solid #e3e8ee; overflow-wrap: anywhere; }
 summary { cursor: pointer; margin: 20px 0 12px; }
 .station-panel { grid-column: 1 / -1; }
-.button-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.action-help { margin-bottom: 16px; color: #647687; font-size: 13px; line-height: 1.6; }
+.action-help p { margin: 0 0 8px; }
 button.danger { background: #b83c30; }
 #discovery-status { padding: 8px 0; font-size: 13px; }
 #discovery-log, .log-output {
@@ -115,7 +117,6 @@ button.danger { background: #b83c30; }
     font-size: 12px; font-weight: 600;
 }
 .log-panel[open] summary { color: #172b3a; }
-#action-status { padding: 8px 0; font-size: 13px; color: #355a65; }
 .river-selector { width: min(460px, 100%); display: flex; align-items: center; gap: 10px; }
 .river-selector > :first-child { flex: 1; min-width: 180px; }
 .river-selector button.secondary { margin: 0; white-space: nowrap; }

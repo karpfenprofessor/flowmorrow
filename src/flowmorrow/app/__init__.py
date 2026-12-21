@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from uuid import uuid4
 
-from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_update
+from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_update, set_props
 
 from flowmorrow import __version__
 from flowmorrow.app.views import PARAMETERS, chart, station_map
@@ -35,12 +35,16 @@ def create_app(database=None, sync_manager=None) -> Dash:
             dcc.Tab(label="Historical Measurements", value="historical", children=[
                 html.Main([
                     html.Section([
-                        html.P("Find available eHYD stations within the selected river's catchment area, "
-                               "including tributaries and lake gauges, and check which historical "
-                               "measurements each station offers. Stations appear in the table unchecked; "
-                               "no measurement data is downloaded. After confirmation, reloading replaces "
-                               "the existing catalogue and clears this river's stored data, selections "
-                               "and previous log.", className="reload-description"),
+                        html.P([
+                            "Find eHYD stations in the selected catchment, including tributaries and "
+                            "lake gauges, and list their available measurements. This does not download "
+                            "measurements. All stations start unchecked.",
+                            html.Br(),
+                            html.Strong("Reload resets this catchment: "),
+                            "after confirmation, stored measurements, downloaded files, station selections "
+                            "and previous logs are deleted before the station list is rebuilt. "
+                            "Deleted data is not restored if discovery fails.",
+                        ], className="reload-description"),
                         html.Button("Reload Available Stations in Catchment Area",
                                     id="refresh-stations", n_clicks=0, className="reload-button"),
                         html.Details([
@@ -52,18 +56,34 @@ def create_app(database=None, sync_manager=None) -> Dash:
                             open=False, hidden=True, key="no-discovery"),
                     ], className="panel station-panel reload-panel"),
                     html.Section([
-                        html.H2("Stations in the Catchment area"),
-                        html.P("Check stations to select them for syncing and the chart. "
-                                "All new stations start unchecked. Choices are saved automatically. "
-                                "Unchecking hides a station and excludes it from syncing, keeping its data. "
-                                "Officially closed stations can be selected manually.",
+                        html.H2("Stations in the Catchment Area"),
+                        html.P("Check stations to include them in data downloads and the chart. "
+                                "All new stations start unchecked. Your selections are saved automatically; "
+                                "checking a station does not start a download. Unchecking removes it from "
+                                "the chart and future downloads but keeps its stored data. "
+                                "Closed stations may still offer historical measurements. "
+                                "Wait for discovery or a data download to finish before changing selections.",
                                 className="reload-description"),
                         html.Div([
-                            html.Button("Sync measurements", id="sync-button", n_clicks=0),
-                            html.Button("Clear data", id="clear-data", n_clicks=0,
+                            html.Button("Check for New Station Data", id="sync-button", n_clicks=0),
+                            html.Button("Clear Data", id="clear-data", n_clicks=0,
                                         className="danger"),
                         ], className="button-row"),
-                        html.Div(id="action-status", role="status"),
+                        html.Div([
+                            html.P([
+                                html.Strong("Check for New Station Data: "),
+                                "download available measurements for checked stations. The first check "
+                                "imports their available history; later checks add new measurements and "
+                                "update revised values. This does not search for additional stations.",
+                            ]),
+                            html.P([
+                                html.Strong("Clear Data: "),
+                                "delete downloaded measurements, archived responses, generated CSVs and "
+                                "sync history. The station list and saved selections are kept. "
+                                "Confirmation is required. This action is unavailable during a download.",
+                            ]),
+                            html.P("Open the Sync log below for download progress and errors."),
+                        ], className="action-help"),
                         html.Div(id="selection-status", role="status"),
                         dash_table.DataTable(
                             id="sync-stations-table",
@@ -79,6 +99,19 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                 {"name": "Last successful sync (UTC)", "id": "last_success"},
                             ],
                             data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
+                            tooltip_header={
+                                "id": "Station identifier used by eHYD.",
+                                "official_status": "Whether the station is active or closed, not whether "
+                                                   "historical measurements are available.",
+                                "catalogue": "Whether the station has an available eHYD catalogue entry.",
+                                "measurements": "Measurement types found during station discovery; "
+                                                "these may not have been downloaded yet.",
+                                "coverage": "Earliest and latest stored discharge dates. Gaps may exist.",
+                                "stored_rows": "Number of stored observations across all measurement types.",
+                                "last_success": "When the last successful download finished (UTC), "
+                                                "not the date of the latest measurement.",
+                            },
+                            tooltip_delay=200, tooltip_duration=None,
                             sort_action="native", page_action="none", cell_selectable=False,
                             style_table={"overflowX": "auto"},
                             style_cell={"textAlign": "left", "fontFamily": "inherit",
@@ -97,7 +130,9 @@ def create_app(database=None, sync_manager=None) -> Dash:
                     ], className="panel station-panel"),
                     html.Section([
                         html.H2("Station map"),
-                        html.P("Green: selected. Red: excluded. Select stations in the table above.",
+                        html.P("Green: checked for downloads and charts. Red: unchecked. "
+                               "Colours do not indicate station health or data availability. "
+                               "Change selections in the table above.",
                                className="muted"),
                         dcc.Graph(id="station-map", figure=station_map([], [])),
                         html.P("Station data: eHYD / BMLUK. Catchment: NGP 2021, "
@@ -107,6 +142,10 @@ def create_app(database=None, sync_manager=None) -> Dash:
                     ], className="panel"),
                     html.Section([
                         html.H2("Chart viewer"),
+                        html.P("Choose a measurement and date range to view stored data for checked "
+                               "stations. If no measurements appear, check the station selections and "
+                               "date range, then use Check for New Station Data to download measurements.",
+                               className="muted"),
                         html.Div([
                             html.Div([
                                 html.Label("Measurement", htmlFor="parameter-selector"),
@@ -126,8 +165,10 @@ def create_app(database=None, sync_manager=None) -> Dash:
                         ], className="chart-controls"),
                         html.P(id="coverage-label", className="muted"),
                         dcc.Graph(id="discharge-chart", figure=chart([], "discharge", start, end)),
-                        html.P("Monthly temperature is labelled monthly. Gaps are not interpolated. "
-                               "Water levels may reflect historical gauge-datum changes.",
+                        html.P("Monthly temperature is labelled monthly. Gaps indicate missing "
+                               "measurements and are not filled. Historical water levels may use "
+                               "different reference elevations, so values across those changes "
+                               "may not be directly comparable.",
                                className="muted"),
                     ], className="panel"),
                     html.Section([
@@ -158,7 +199,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         return True, f"sync-{clicks}"
 
     @app.callback(
-        Output("sync-request", "data"), Output("action-status", "children"),
+        Output("sync-request", "data"),
         Output("data-confirm", "displayed"), Output("data-confirm", "message"),
         Output("pending-action", "data"),
         Input("river-selector", "value"), Input("refresh-stations", "n_clicks"),
@@ -173,35 +214,32 @@ def create_app(database=None, sync_manager=None) -> Dash:
         try:
             if trigger in (None, "river-selector"):
                 manager.start_discovery(automatic=True)
-                return token, "", False, "", None
+                return token, False, "", None
             if trigger == "refresh-stations":
-                return (no_update, "", True,
+                return (no_update, True,
                         "Delete ALL data, CSVs, station selections and logs for the selected river "
                         "and reload available stations? This cannot be undone, even if discovery fails.",
                         {"kind": "reload", "river": river})
             elif trigger == "sync-button":
-                accepted = manager.start()
-                message = "Sync started for saved selections." if accepted else "Another operation is running."
+                manager.start()
+                set_props("clear-data", {"disabled": manager.busy})
             elif trigger == "clear-data":
-                return (no_update, "", True,
+                return (no_update, True,
                         "Delete ALL stored observations, downloaded CSVs and measurement sync history? "
                         "Station metadata and saved sync selections will be retained.",
                         {"kind": "clear"})
             elif trigger == "data-confirm":
                 if ctx.triggered[0]["prop_id"].endswith("cancel_n_clicks") or not pending:
-                    return no_update, "Cancelled. Saved data and selections are unchanged.", False, "", None
+                    return no_update, False, "", None
                 if pending["kind"] == "clear":
                     manager.clear_data()
-                    message = "All measurements, CSVs and sync history cleared. Station selections retained."
                 elif pending["kind"] == "reload":
-                    accepted = manager.reload_stations(pending["river"])
-                    message = ("Data and logs cleared; reloading available stations…"
-                               if accepted else "Another operation is running. Nothing was deleted.")
+                    manager.reload_stations(pending["river"])
             else:
-                return (no_update,) * 5
-            return token, message, False, "", None
-        except Exception as exc:
-            return token, f"Could not complete operation: {exc}", False, "", None
+                return (no_update,) * 4
+            return token, False, "", None
+        except Exception:
+            return token, False, "", None
 
     @app.callback(
         Output("stations-data", "data"),
@@ -210,7 +248,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
         Output("sync-details", "children"), Output("discovery-status", "children"),
         Output("refresh-stations", "disabled"),
         Output("clear-data", "disabled"),
-        Output("sync-stations-table", "row_selectable"),
         Output("discovery-log", "children"), Output("discovery-log-panel", "open"),
         Output("discovery-log-panel", "hidden"),
         Output("discovery-log-panel", "key"),
@@ -231,7 +268,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         latest = runs[0] if runs else None
         busy = manager.busy
         status = f"{latest['status'].capitalize()}: {latest['message']}" if latest else (
-            "No measurement sync yet. Select stations, then sync measurements.")
+            "No measurements downloaded yet. Check stations, then click Check for New Station Data.")
         history = html.Table([
             html.Thead(html.Tr([html.Th(x) for x in ("Started (UTC)", "Result", "Summary")])),
             html.Tbody([html.Tr([html.Td(r["started_at"][:19]), html.Td(r["status"]),
@@ -265,7 +302,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         return (stations if changed else no_update,
                 status, busy or not database.selected_stations(),
                 latest_date if latest_date != previous_latest else no_update,
-                history, details, discovery_status, busy, busy, False if busy else "multi",
+                history, details, discovery_status, busy, busy,
                 log,
                 True if open_log else no_update,
                 not bool(events),
