@@ -69,7 +69,7 @@ source-data revisions until you prepare again.
 
 ## Weather forecast
 
-In **Forecast → Weather**, click **Sync weather forecast** to fetch hourly
+In **Forecast → Weather**, click **Load Weather Forecast** to fetch hourly
 precipitation (including snow as water equivalent) and 2 m air temperature for
 the current river’s checked weather stations. Each card shows the nearest
 [GeoSphere Austria forecast grid point](https://data.hub.geosphere.at/dataset/nwp-v2-1h-1km)

@@ -1,10 +1,12 @@
 """GeoSphere's hourly point forecast at selected station coordinates."""
 
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from math import isfinite
 
 import httpx
 
+from flowmorrow.providers.geosphere import GeosphereClient
 
 URL = "https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nwp-v2-1h-1km"
 
@@ -45,8 +47,15 @@ def fetch_forecast(stations, client):
     for station in stations:
         point = station["lat"], station["lon"]
         if point not in points:
-            response = client.get(URL, params={"lat_lon": f"{point[0]},{point[1]}",
-                                               "parameters": "tp,2t"})
+            params = {"lat_lon": f"{point[0]},{point[1]}", "parameters": "tp,2t"}
+            for attempt in range(2):
+                try:
+                    response = client.get(URL, params=params)
+                    break
+                except httpx.TimeoutException as exc:
+                    if attempt == 1:
+                        raise ValueError(f"GeoSphere timed out twice for {station['name']}. "
+                                         "Please try loading the forecast again later.") from exc
             response.raise_for_status()
             points[point] = _parse(response.json())
         run, hours = points[point]
@@ -61,6 +70,6 @@ def fetch_forecast(stations, client):
 
 def sync_forecast(database, river):
     stations = [s for s in database.selected_stations(river) if s["kind"] == "weather"]
-    with httpx.Client(timeout=30) as client:
+    with closing(GeosphereClient()) as client:
         run, rows = fetch_forecast(stations, client)
     database.replace_weather_forecast(river, run, rows)

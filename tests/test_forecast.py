@@ -91,3 +91,31 @@ class ForecastTests(unittest.TestCase):
         self.assertIn("failed", result["error"])
         self.assertEqual(self.db.weather_forecast("gail"), before)
         self.assertEqual(self.display("isel", "forecast", "weather", result)[3], "")
+
+    def test_slow_station_retried_without_restarting_load(self):
+        requests = []
+        self.db.execute("UPDATE stations SET lon=14 WHERE id='B'")
+
+        def slow(request):
+            point = request.url.params["lat_lon"]
+            requests.append(point)
+            if len(requests) == 2:
+                raise httpx.ReadTimeout("slow model", request=request)
+            return response(request)
+
+        client = httpx.Client(transport=httpx.MockTransport(slow))
+        with patch("flowmorrow.providers.ehyd.httpx.Client", return_value=client) as factory:
+            with patch("flowmorrow.app.weather.set_props") as notify:
+                self.sync(1, "gail")
+        self.assertEqual(factory.call_args.kwargs["timeout"], 90)
+        self.assertEqual(requests, ["47.0,13.0", "47.0,14.0", "47.0,14.0"])
+        self.assertEqual(notify.call_args.args[1]["data"]["error"], "")
+        before = self.db.weather_forecast("gail")
+        self.assertEqual(len(before[1]), 4)
+        with patch("flowmorrow.providers.geosphere.GeosphereClient.get",
+                   side_effect=httpx.ConnectTimeout("unreachable")) as get:
+            with patch("flowmorrow.app.weather.set_props") as notify:
+                self.sync(2, "gail")
+        self.assertEqual(get.call_count, 2)
+        self.assertIn("timed out twice for A", notify.call_args.args[1]["data"]["error"])
+        self.assertEqual(self.db.weather_forecast("gail"), before)

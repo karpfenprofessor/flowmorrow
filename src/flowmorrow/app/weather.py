@@ -26,7 +26,7 @@ def layout():
                    className="muted"),
         ], className="prep-heading"),
         html.Section([
-            html.Fieldset(html.Button("Sync weather forecast", id="forecast-sync",
+            html.Fieldset(html.Button("Load Weather Forecast", id="forecast-sync",
                                       n_clicks=0, disabled=True),
                           id="forecast-action", className="forecast-action"),
             html.P(id="forecast-freshness", className="muted"),
@@ -37,7 +37,7 @@ def layout():
 
 
 def station_card(station, hours):
-    content = html.P("No saved forecast — sync to load.", className="muted")
+    content = html.P("No saved forecast — click Load Weather Forecast.", className="muted")
     if hours:
         # Categorical local labels keep the repeated autumn hour distinct.
         labels = [r["valid_at"].astimezone(VIENNA).strftime("%d %b %H:%M %Z") for r in hours]
@@ -65,15 +65,16 @@ def register_callbacks(app, database):
 
     @app.callback(Input("forecast-sync", "n_clicks"),
                   State("river-selector", "value"), prevent_initial_call=True,
-                  running=[(Output("forecast-action", "disabled"), True, False)])
+                  running=[(Output("forecast-action", "disabled"), True, False),
+                           (Output("forecast-sync", "children"), "Loading…", "Load Weather Forecast")])
     def sync(clicks, river):
         if not clicks or not locks[river].acquire(blocking=False):
             return
         try:
             sync_forecast(database, river)
             error = ""
-        except (httpx.HTTPError, ValueError, duckdb.Error) as exc:
-            error = f"Forecast sync failed. Previous forecast retained. {exc}"
+        except (httpx.HTTPError, RuntimeError, ValueError, duckdb.Error) as exc:
+            error = f"Forecast load failed. Previous forecast retained. {exc}"
         finally:
             locks[river].release()
         # Notify the view after completion without blocking river-change
