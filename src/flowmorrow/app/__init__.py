@@ -8,6 +8,9 @@ from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_upda
 
 from flowmorrow import __version__
 from flowmorrow.app.history import duration, history_view
+from flowmorrow.app.preparation import (
+    layout as preparation_layout, register_callbacks as register_preparation_callbacks,
+)
 from flowmorrow.app.views import (
     COLORS, PARAMETERS, SELECTED_MARKER_SIZE, UNSELECTED_COLOR, UNSELECTED_MARKER_SIZE,
     chart, station_map,
@@ -92,7 +95,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
                 html.Span("Idle", id="activity-label", className="visually-hidden"),
             ], id="global-activity", className="global-activity", role="status",
                 title="Idle", **{"aria-live": "polite", "data-active": "false",
-                               "data-busy": "false"}),
+                               "data-busy": "false", "data-preparing": "false"}),
             html.Div([
                 dcc.Dropdown(id="river-selector", options=[
                     {"label": r.label, "value": r.id} for r in RIVERS.values()],
@@ -237,7 +240,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
             dcc.Tab(label="Model", value="model", children=[
                 dcc.Tabs(id="model-tabs", value="preparation", mobile_breakpoint=0,
                          parent_className="model-subtabs", children=[
-                    dcc.Tab(label="Preparation", value="preparation", children=[],
+                    dcc.Tab(label="Preparation", value="preparation", children=[preparation_layout()],
                             className="model-subtab", selected_className="model-subtab--selected"),
                     dcc.Tab(label="Training", value="training", children=[],
                             className="model-subtab", selected_className="model-subtab--selected"),
@@ -250,6 +253,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         dcc.Store(id="discovery-log-run"),
         dcc.Store(id="stations-data", data=[]),
         dcc.Store(id="sync-history-data"),
+        dcc.Store(id="preparation-selection-context"),
         dcc.Store(id="latest-discharge-date", data={"river": "gail", "latest": end}),
         dcc.ConfirmDialog(id="data-confirm"),
         dcc.Interval(id="sync-poll", interval=2000, n_intervals=0, disabled=True),
@@ -533,6 +537,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
             "No measurements stored yet; the default range is set after the first successful sync.")
         return chart(rows, parameter, start, end), label
 
+    register_preparation_callbacks(app, database)
     return app
 
 
