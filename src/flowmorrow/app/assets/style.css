@@ -88,12 +88,11 @@ label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 8px; }
 table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
 th, td { padding: 9px; border-bottom: 1px solid #e3e8ee; overflow-wrap: anywhere; }
 summary { cursor: pointer; margin: 20px 0 12px; }
-#sync-status { padding: 12px; background: #edf5f6; border-radius: 6px; font-size: 13px; }
 .station-panel { grid-column: 1 / -1; }
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; }
 button.danger { background: #b83c30; }
 #discovery-status { padding: 8px 0; font-size: 13px; }
-#discovery-log {
+#discovery-log, .log-output {
     max-height: 300px; overflow-y: auto; white-space: pre-wrap;
     overflow-wrap: anywhere; padding: 16px 18px; margin: 0;
     border-top: 1px solid #e3e8ee; background: #f8fafc;
@@ -107,15 +106,15 @@ button.danger { background: #b83c30; }
 }
 .reload-button:hover:not(:disabled) { background: #28485d; }
 .reload-button:focus-visible { outline: 3px solid #80c4cb; outline-offset: 3px; }
-#discovery-log-panel {
+.log-panel {
     margin-top: 18px; border: 1px solid #e3e8ee;
     border-radius: 8px; overflow: hidden;
 }
-#discovery-log-panel summary {
+.log-panel summary {
     margin: 0; padding: 12px 18px; color: #647687;
     font-size: 12px; font-weight: 600;
 }
-#discovery-log-panel[open] summary { color: #172b3a; }
+.log-panel[open] summary { color: #172b3a; }
 #action-status { padding: 8px 0; font-size: 13px; color: #355a65; }
 .river-selector { width: min(460px, 100%); display: flex; align-items: center; gap: 10px; }
 .river-selector > :first-child { flex: 1; min-width: 180px; }

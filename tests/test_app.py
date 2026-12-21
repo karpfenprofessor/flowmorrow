@@ -9,6 +9,19 @@ from flowmorrow.storage.database import Database
 from flowmorrow.app import create_app
 
 
+def find(component, target):
+    if getattr(component, "id", None) == target:
+        return component
+    children = getattr(component, "children", [])
+    if not isinstance(children, (list, tuple)):
+        children = [children]
+    for child in children:
+        result = find(child, target)
+        if result is not None:
+            return result
+    return None
+
+
 class AppLayoutTests(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
@@ -61,17 +74,6 @@ class AppLayoutTests(unittest.TestCase):
 
     def test_selection_defaults_empty_and_callbacks_registered(self):
         app = self.app()
-        def find(component, target):
-            if getattr(component, "id", None) == target:
-                return component
-            children = getattr(component, "children", [])
-            if not isinstance(children, (list, tuple)):
-                children = [children]
-            for child in children:
-                result = find(child, target)
-                if result is not None:
-                    return result
-            return None
         self.assertIsNone(find(app.layout, "station-selector"))
         self.assertIsNone(find(app.layout, "apply-selection"))
         self.assertEqual(find(app.layout, "sync-stations-table").selected_row_ids, [])
@@ -87,7 +89,78 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNotNone(find(log_panel, "discovery-log"))
         self.assertIsNotNone(find(log_panel, "discovery-status"))
         self.assertIsNone(find(app.layout, "chart-dates").end_date)
-        self.assertEqual(len(app.callback_map), 7)
+        self.assertEqual(len(app.callback_map), 8)
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
         tabs = find(app.layout, "main-tabs")
         self.assertEqual(tabs.children[0].label, "Historical Measurements")
+
+    def test_station_table_expands_without_vertical_scroll_or_fixed_headers(self):
+        table = find(self.app().layout, "sync-stations-table")
+        self.assertEqual(table.page_action, "none")
+        self.assertNotIn("maxHeight", table.style_table)
+        self.assertNotIn("height", table.style_table)
+        self.assertNotIn("overflowY", table.style_table)
+        self.assertFalse(getattr(table, "fixed_rows", {}).get("headers", False))
+
+    def test_cells_are_not_selectable_but_row_checkboxes_remain(self):
+        table = find(self.app().layout, "sync-stations-table")
+        self.assertFalse(table.cell_selectable)
+        self.assertEqual(table.row_selectable, "multi")
+
+    def test_station_selection_help_is_one_paragraph(self):
+        app = self.app()
+        main = find(app.layout, "main-tabs").children[0].children[0]
+        station_panel = main.children[1]
+        paragraphs = [child for child in station_panel.children if child.__class__.__name__ == "P"]
+        self.assertEqual(len(paragraphs), 1)
+        self.assertIn("Check stations to select them", paragraphs[0].children)
+        self.assertIn("Choices are saved automatically", paragraphs[0].children)
+        self.assertIn("Officially closed stations", paragraphs[0].children)
+        self.assertEqual(paragraphs[0].className, main.children[0].children[0].className)
+        self.assertIs(station_panel.children[1], paragraphs[0])
+        self.assertIsNotNone(find(station_panel.children[2], "sync-button"))
+
+    def test_successful_selection_save_is_silent_but_errors_are_reported(self):
+        app = self.app()
+        callback = app.callback_map["selection-status.children"]["callback"].__wrapped__
+        with patch.object(app.flowmorrow_sync, "apply_selection") as apply:
+            self.assertEqual(callback(["1"], [{"id": "1"}]), "")
+            apply.assert_called_once_with(["1"])
+        with patch.object(app.flowmorrow_sync, "apply_selection",
+                          side_effect=RuntimeError("busy")):
+            self.assertIn("Could not save selection: busy", callback(["1"], [{"id": "1"}]))
+
+    def test_each_sync_click_reopens_log_with_a_new_key(self):
+        app = self.app()
+        callback = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
+                        if "sync-log-panel.open" in key)
+        self.assertEqual(callback(1), (True, "sync-1"))
+        self.assertEqual(callback(2), (True, "sync-2"))
+
+    def test_sync_log_matches_discovery_panel_and_uses_plain_text(self):
+        app = self.app()
+        panel = find(app.layout, "sync-log-panel")
+        self.assertEqual(panel.className, find(app.layout, "discovery-log-panel").className)
+        self.assertFalse(panel.open)
+        self.assertEqual(panel.children[0].children, "Sync log")
+        output = panel.children[1]
+        self.assertEqual(output.__class__.__name__, "Pre")
+        self.assertEqual(output.className, "log-output")
+        self.assertEqual(output.role, "log")
+        self.assertIsNotNone(find(output, "sync-status"))
+        self.assertIsNotNone(find(output, "sync-details"))
+
+    def test_sync_log_keeps_station_results_counts_and_errors(self):
+        item = self.database.start_item("test-run", "1")
+        self.database.finish_item(item, "failed", error="Example failure", inserted=2, updated=1)
+        self.database.execute("""
+            INSERT INTO sync_runs (id, started_at, status, message)
+            VALUES ('test-run', '2026-12-21T12:00:00', 'failed', 'Sync failed')
+        """)
+        app = self.app()
+        callback = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
+                        if "sync-details.children" in key)
+        result = callback(0, None, [], None, None, 0)
+        self.assertEqual(result[1], "Failed: Sync failed")
+        self.assertIn("UTC  1 / catalogue: failed; 2 new; 1 revised; Error: Example failure",
+                      result[5])

@@ -48,28 +48,23 @@ def create_app(database=None, sync_manager=None) -> Dash:
                             html.Div(id="discovery-status", hidden=True),
                             html.Pre(id="discovery-log", children="",
                                      role="log", **{"aria-live": "polite"}),
-                        ], id="discovery-log-panel", open=False, hidden=True, key="no-discovery"),
+                        ], id="discovery-log-panel", className="log-panel",
+                            open=False, hidden=True, key="no-discovery"),
                     ], className="panel station-panel reload-panel"),
                     html.Section([
+                        html.H2("Stations in the Catchment area"),
+                        html.P("Check stations to select them for syncing and the chart. "
+                                "All new stations start unchecked. Choices are saved automatically. "
+                                "Unchecking hides a station and excludes it from syncing, keeping its data. "
+                                "Officially closed stations can be selected manually.",
+                                className="reload-description"),
                         html.Div([
-                            html.Div([
-                                html.H2("Stations in the Catchment area"),
-                                html.P("Check stations to select them for syncing and the chart.",
-                                       className="muted"),
-                            ]),
-                            html.Div([
-                                html.Button("Sync measurements", id="sync-button", n_clicks=0),
-                                html.Button("Clear data", id="clear-data", n_clicks=0,
-                                            className="danger"),
-                            ], className="button-row"),
-                        ], className="section-heading"),
+                            html.Button("Sync measurements", id="sync-button", n_clicks=0),
+                            html.Button("Clear data", id="clear-data", n_clicks=0,
+                                        className="danger"),
+                        ], className="button-row"),
                         html.Div(id="action-status", role="status"),
                         html.Div(id="selection-status", role="status"),
-                        html.Div(id="sync-status", role="status"),
-                        html.P("All new stations start unchecked. Choices are saved automatically. "
-                               "Unchecking hides a station and excludes it from syncing, keeping its data. "
-                               "Officially closed stations can be selected manually.",
-                               className="muted"),
                         dash_table.DataTable(
                             id="sync-stations-table",
                             columns=[
@@ -84,14 +79,21 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                 {"name": "Last successful sync (UTC)", "id": "last_success"},
                             ],
                             data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
-                            sort_action="native", page_action="none",
-                            style_table={"overflowX": "auto", "maxHeight": "420px", "overflowY": "auto"},
-                            fixed_rows={"headers": True},
+                            sort_action="native", page_action="none", cell_selectable=False,
+                            style_table={"overflowX": "auto"},
                             style_cell={"textAlign": "left", "fontFamily": "inherit",
                                         "fontSize": 12, "padding": "9px", "whiteSpace": "normal",
                                         "height": "auto", "minWidth": "90px", "maxWidth": "260px"},
                             style_header={"fontWeight": "600", "backgroundColor": "#edf3f6"},
                         ),
+                        html.Details([
+                            html.Summary("Sync log"),
+                            html.Pre([
+                                html.Span(id="sync-status", role="status"),
+                                "\n",
+                                html.Span(id="sync-details"),
+                            ], className="log-output", role="log", **{"aria-live": "polite"}),
+                        ], id="sync-log-panel", className="log-panel", open=False, key="no-sync"),
                     ], className="panel station-panel"),
                     html.Section([
                         html.H2("Station map"),
@@ -131,7 +133,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
                     html.Section([
                         html.H2("Sync history"),
                         html.Div(id="sync-history"),
-                        html.Details([html.Summary("Latest sync details"), html.Div(id="sync-details")]),
                     ], className="panel history-panel"),
                 ], className="content-grid"),
             ]),
@@ -144,6 +145,17 @@ def create_app(database=None, sync_manager=None) -> Dash:
         dcc.ConfirmDialog(id="data-confirm"),
         dcc.Interval(id="sync-poll", interval=2000, n_intervals=0),
     ], className="app-shell")
+
+    @app.callback(
+        Output("sync-log-panel", "open"), Output("sync-log-panel", "key"),
+        Input("sync-button", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def open_sync_log(clicks):
+        if not clicks:
+            return no_update, no_update
+        # Remount the native details element to reopen it after manual collapse.
+        return True, f"sync-{clicks}"
 
     @app.callback(
         Output("sync-request", "data"), Output("action-status", "children"),
@@ -229,15 +241,13 @@ def create_app(database=None, sync_manager=None) -> Dash:
             SELECT s.name, i.* FROM sync_items i LEFT JOIN stations s ON s.id=i.station_id
             WHERE run_id=? ORDER BY started_at
         """, [latest["id"]]) if latest else []
-        details = html.Table([
-            html.Thead(html.Tr([html.Th(x) for x in
-                                ("Station / series", "Result", "New", "Revised", "Error")])),
-            html.Tbody([html.Tr([
-                html.Td(f"{i['name']} / {i['series_id'] or 'catalogue'}"),
-                html.Td(i["status"]), html.Td(i["inserted"]), html.Td(i["updated"]),
-                html.Td(i["error"]),
-            ]) for i in items]),
-        ])
+        details = "\n".join(
+            f"{i['started_at'][:19]} UTC  {i['name'] or i['station_id']} / "
+            f"{i['series_id'] or 'catalogue'}: {i['status']}; "
+            f"{i['inserted']} new; {i['updated']} revised"
+            + (f"; Error: {i['error']}" if i["error"] else "")
+            for i in items
+        )
         discovery = database.query("SELECT * FROM discovery_runs ORDER BY started_at DESC LIMIT 1")
         discovery_status = (f"Discovery {discovery[0]['status']}: {discovery[0]['message']}"
                             if discovery else "Station catalogue not yet discovered.")
@@ -292,7 +302,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
             return no_update
         try:
             manager.apply_selection(selected)
-            return "Station selection saved."
+            return ""
         except Exception as exc:
             return f"Could not save selection: {exc}. Wait for the current operation and retry."
 
