@@ -19,6 +19,9 @@ body {
 .app-header {
     display: flex;
     align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
     min-height: 72px;
     padding: 16px clamp(20px, 4vw, 48px);
     background: #ffffff;
@@ -30,6 +33,19 @@ body {
     font-size: 24px;
     font-weight: 650;
     letter-spacing: -0.5px;
+}
+
+.river-selector {
+    width: 260px;
+    max-width: 100%;
+    margin-left: auto;
+}
+
+.river-selector label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 13px;
+    font-weight: 600;
 }
 
 .content-grid {

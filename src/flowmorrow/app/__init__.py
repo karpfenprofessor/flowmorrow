@@ -1,6 +1,6 @@
 """Browser UI for Flowmorrow."""
 
-from dash import Dash, html
+from dash import Dash, dcc, html
 
 
 def create_app() -> Dash:
@@ -9,7 +9,21 @@ def create_app() -> Dash:
     app.layout = html.Div(
         [
             html.Header(
-                html.H1("Flowmorrow", className="app-name"),
+                [
+                    html.H1("Flowmorrow", className="app-name"),
+                    html.Div(
+                        [
+                            html.Label("River", htmlFor="river-selector"),
+                            dcc.Dropdown(
+                                id="river-selector",
+                                options=[],
+                                value=None,
+                                placeholder="Select a river",
+                            ),
+                        ],
+                        className="river-selector",
+                    ),
+                ],
                 className="app-header",
             ),
             html.Main(className="content-grid"),
