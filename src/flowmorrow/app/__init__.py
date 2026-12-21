@@ -202,7 +202,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         dcc.Store(id="sync-history-data"),
         dcc.Store(id="latest-discharge-date", data={"river": "gail", "latest": end}),
         dcc.ConfirmDialog(id="data-confirm"),
-        dcc.Interval(id="sync-poll", interval=2000, n_intervals=0),
+        dcc.Interval(id="sync-poll", interval=2000, n_intervals=0, disabled=True),
     ], className="app-shell")
 
     @app.callback(
@@ -267,6 +267,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         Output("sync-history-summary", "children"),
         Output("sync-history-data", "data"),
         Output("global-activity", "data-busy"),
+        Output("sync-poll", "disabled"),
         Input("sync-poll", "n_intervals"), Input("sync-request", "data"),
         Input("river-selector", "value"),
         State("stations-data", "data"), State("latest-discharge-date", "data"),
@@ -280,6 +281,9 @@ def create_app(database=None, sync_manager=None) -> Dash:
         # A recorded discovery failure still requires explicit Reload.
         if _request and _request.get("river") == river:
             manager.start_discovery(river, automatic=True)
+        # Snapshot before reading data: if the worker finishes during this refresh,
+        # keep polling for one final refresh of its completed results.
+        busy = manager.busy
         stations = database.stations(river)
         for station in stations:
             for key in ("first_discharge", "last_discharge"):
@@ -288,7 +292,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
         runs = database.query("SELECT * FROM sync_runs WHERE river_id=? ORDER BY started_at DESC LIMIT 20",
                               [river])
         latest = runs[0] if runs else None
-        busy = manager.busy
         status = f"{latest['status'].capitalize()}: {latest['message']}" if latest else (
             "No measurements downloaded yet. Check stations, then click Check for New Station Data.")
         history_items = database.query("""
@@ -352,7 +355,16 @@ def create_app(database=None, sync_manager=None) -> Dash:
                 discovery_id if open_log else no_update,
                 discovery_id, history_summary,
                 history_data if history_data != previous_history else no_update,
-                "true" if manager.busy else "false")
+                "true" if busy else "false", not busy)
+
+    @app.callback(
+        Output("sync-button", "disabled", allow_duplicate=True),
+        Input("selection-status", "children"),
+        State("river-selector", "value"),
+        prevent_initial_call=True,
+    )
+    def sync_available(_selection, river):
+        return manager.busy or not database.selected_stations(river)
 
     @app.callback(
         Output("sync-stations-table", "data"), Output("sync-stations-table", "selected_row_ids"),

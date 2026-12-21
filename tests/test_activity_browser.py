@@ -52,6 +52,15 @@ class ActivityBrowserTests(unittest.TestCase):
                         self.assertTrue(curve_response.ok)
                         self.assertIn("<path", curve_response.text())
 
+                        # No callback requests at all while the application is idle.
+                        requests = []
+                        page.on("request", lambda request: requests.append(request.url)
+                                if "/_dash-update-component" in request.url else None)
+                        page.wait_for_load_state("networkidle")
+                        requests.clear()
+                        page.wait_for_timeout(4500)
+                        self.assertEqual(requests, [])
+
                         # Hold two real fetches to verify overlap and error cleanup.
                         held = []
 
@@ -80,6 +89,10 @@ class ActivityBrowserTests(unittest.TestCase):
                         # The global guard also covers workers on a different river.
                         manager.guard.acquire()
                         try:
+                            # A user action discovers the active worker and enables polling.
+                            field = page.locator("#river-selector input")
+                            field.fill("Isel")
+                            field.press("Enter")
                             expect(indicator).to_have_attribute("data-busy", "true", timeout=10000)
                             expect(indicator).to_have_attribute("data-active", "true")
                             expect(page.locator("#activity-label")).to_have_text("Loading")
@@ -102,6 +115,10 @@ class ActivityBrowserTests(unittest.TestCase):
                         page.emulate_media(reduced_motion="no-preference")
                         self.assertEqual(icon.evaluate(
                             "el => getComputedStyle(el, '::after').animationName"), "none")
+                        page.wait_for_load_state("networkidle")
+                        requests.clear()
+                        page.wait_for_timeout(4500)
+                        self.assertEqual(requests, [])
                         for width in (1500, 900, 390):
                             page.set_viewport_size({"width": width, "height": 1000})
                             box = indicator.bounding_box()

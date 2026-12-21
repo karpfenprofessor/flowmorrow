@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import patch, PropertyMock
 
 from preview_sync_history import preview_app
 
@@ -19,7 +20,9 @@ class SyncHistoryBrowserTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             app, offline = preview_app(directory)
             db = app.flowmorrow_database
-            with offline:
+            # Simulate ongoing background work: idle pages no longer poll.
+            with offline, patch.object(type(app.flowmorrow_sync), "busy",
+                                       new_callable=PropertyMock, return_value=True):
                 server = make_server("127.0.0.1", 0, app.server, threaded=True)
                 thread = Thread(target=server.serve_forever, daemon=True)
                 thread.start()

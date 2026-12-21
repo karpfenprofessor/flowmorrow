@@ -71,13 +71,44 @@ class AppLayoutTests(unittest.TestCase):
         callback = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
                         if "global-activity.data-busy" in key)
         manager = app.flowmorrow_sync
-        self.assertEqual(callback(0, None, "isel", [], None, None, 0)[-1], "false")
+        self.assertEqual(callback(0, None, "isel", [], None, None, 0)[-2:], ("false", True))
         manager.guard.acquire()
         try:
-            self.assertEqual(callback(0, None, "isel", [], None, None, 0)[-1], "true")
+            self.assertEqual(callback(0, None, "isel", [], None, None, 0)[-2:], ("true", False))
         finally:
             manager.guard.release()
-        self.assertEqual(callback(0, None, "isel", [], None, None, 0)[-1], "false")
+        self.assertEqual(callback(0, None, "isel", [], None, None, 0)[-2:], ("false", True))
+
+    def test_polling_starts_disabled(self):
+        self.assertTrue(find(self.app().layout, "sync-poll").disabled)
+
+    def test_worker_finishing_during_refresh_gets_a_final_poll(self):
+        app = self.app()
+        callback = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
+                        if "sync-poll.disabled" in key)
+        with patch.object(type(app.flowmorrow_sync), "busy", new_callable=unittest.mock.PropertyMock,
+                          side_effect=[True, False]) as busy:
+            self.assertFalse(callback(0, None, "gail", [], None, None, 0)[-1])
+            self.assertTrue(callback(1, None, "gail", [], None, None, 0)[-1])
+            self.assertEqual(busy.call_count, 2)
+
+    def test_selection_updates_sync_button_without_polling(self):
+        from test_history import station
+
+        self.database.save_stations([station()], "gail")
+        app = self.app()
+        callback = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
+                        if key.startswith("sync-button.disabled@"))
+        self.assertTrue(callback("", "gail"))
+        app.flowmorrow_sync.apply_selection(["1"], "gail")
+        self.assertFalse(callback("", "gail"))
+        app.flowmorrow_sync.guard.acquire()
+        try:
+            self.assertTrue(callback("", "gail"))
+        finally:
+            app.flowmorrow_sync.guard.release()
+        app.flowmorrow_sync.apply_selection([], "gail")
+        self.assertTrue(callback("", "gail"))
 
     def test_header_displays_package_version(self):
         with patch("flowmorrow.app.__version__", "0.1.0"):
@@ -124,7 +155,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNotNone(find(log_panel, "discovery-log"))
         self.assertIsNotNone(find(log_panel, "discovery-status"))
         self.assertIsNone(find(app.layout, "chart-dates").end_date)
-        self.assertEqual(len(app.callback_map), 8)
+        self.assertEqual(len(app.callback_map), 9)
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
         tabs = find(app.layout, "main-tabs")
         self.assertEqual(tabs.children[0].label, "Historical Measurements")
