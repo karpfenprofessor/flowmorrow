@@ -156,7 +156,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNotNone(find(log_panel, "discovery-log"))
         self.assertIsNotNone(find(log_panel, "discovery-status"))
         self.assertIsNone(find(app.layout, "chart-dates").end_date)
-        self.assertEqual(len(app.callback_map), 14)
+        self.assertEqual(len(app.callback_map), 16)
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
         tabs = find(app.layout, "main-tabs")
         self.assertEqual(tabs.children[0].label, "Historical Measurements")
@@ -182,7 +182,11 @@ class AppLayoutTests(unittest.TestCase):
                          [("Preparation", "preparation"), ("Training", "training")])
         self.assertEqual(subtabs.children[1].children, [])
         self.assertIsNotNone(find(subtabs.children[0], "preparation-measurements"))
-        self.assertIsNone(find(subtabs.children[0], "preparation-chart"))
+        self.assertIsNotNone(find(subtabs.children[0], "preparation-chart"))
+        for side in ("left", "right"):
+            selector = find(subtabs.children[0], f"preparation-chart-{side}")
+            self.assertTrue(selector.multi)
+            self.assertEqual(selector.value, [])
         table = find(subtabs.children[0], "preparation-measurements")
         self.assertEqual(table.selected_row_ids, [])
         self.assertEqual(table.filter_action, "none")
@@ -192,6 +196,21 @@ class AppLayoutTests(unittest.TestCase):
             self.assertEqual(categories.value, [])
         self.assertTrue(find(subtabs.children[0], "preparation-start").disabled)
         self.assertTrue(find(subtabs.children[0], "preparation-poll").disabled)
+
+    def test_preparation_panels_have_consistent_numbered_headers(self):
+        preparation = find(self.app().layout, "preparation-measurements")
+        self.assertIsNotNone(preparation)
+        panel = find(self.app().layout, "model-tabs").children[0].children[0]
+        sections = [panel.children[1], *panel.children[2].children, panel.children[3]]
+        for section, number, title in zip(sections, ("1", "2", "3", "4"),
+                                           ("Measurements", "Preparation", "Current dataset", "Chart viewer")):
+            header = section.children[0]
+            self.assertEqual(header.className, "prep-section-heading")
+            self.assertEqual(header.children[0].children, number)
+            self.assertEqual(header.children[1].children[0].children, title)
+        chart = sections[-1]
+        labels = [control.children[0].children for control in chart.children[1].children[:2]]
+        self.assertEqual(labels, ["Left Y-axis · Weather stations", "Right Y-axis · Water stations"])
 
     def test_preparation_table_matches_station_table_base_styles(self):
         app = self.app()

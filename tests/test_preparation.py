@@ -13,9 +13,11 @@ from flowmorrow.app import create_app
 from flowmorrow.app.preparation import (
     filter_measurements, retained_selection, selected_inputs, selection_preview, table_rows,
 )
+from flowmorrow.app.views import prepared_chart
 from flowmorrow.preparation import PreparationManager, common_range
 from flowmorrow.storage.database import Database
 from test_history import series, station
+from test_weather import weather_station
 
 
 class PreparationTests(unittest.TestCase):
@@ -47,6 +49,23 @@ class PreparationTests(unittest.TestCase):
     def callback(self, app, output):
         return next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
                     if output in key)
+
+    def chart_controls(self, app, river, previous=None, left=None, right=None, trigger="preparation-poll"):
+        callback = self.callback(app, "preparation-chart-context.data")
+        with patch("flowmorrow.app.preparation.ctx") as context:
+            context.triggered_id = trigger
+            return callback(river, None, 0, "model", "preparation",
+                            previous, left or [], right or [])
+
+    def add_weather(self):
+        self.db.save_stations([weather_station()], "gail", kinds=["weather"])
+        self.db.save_series("geosphere:1", [{
+            **self.daily, "id": "rain", "station_id": "geosphere:1",
+            "parameter": "precipitation", "unit": "mm",
+        }])
+        self.db.apply_selection(["1", "geosphere:1"], "gail")
+        for day in (1, 2, 4):
+            self.insert("rain", f"2024-01-{day:02}", day)
 
     def test_metrics_use_finite_values_and_exclude_monthly_and_unchecked_stations(self):
         rows = {row["id"]: row for row in self.db.daily_measurements()}
@@ -164,6 +183,117 @@ class PreparationTests(unittest.TestCase):
         self.db = Database(self.temp.name)
         self.addCleanup(self.db.close)
         self.assertEqual(PreparationManager(self.db).snapshot("gail")["saved"], saved)
+
+    def test_prepared_chart_query_uses_snapshot_and_scopes_dates_series_and_river(self):
+        self.db.prepare_measurements([self.daily["id"], "level"])
+        self.db.apply_selection(["1"], "isel")
+        self.db.prepare_measurements(["level"], "isel")
+        self.db.execute("UPDATE observations SET value=999")
+        self.db.apply_selection([], "gail")
+        rows = self.db.prepared_chart_series([self.daily["id"]], "2024-01-02", "2024-01-04")
+        self.assertEqual([row["value"] for row in rows], [None, None, 5])
+        self.assertEqual([row["day"] for row in rows],
+                         [date(2024, 1, day) for day in (2, 3, 4)])
+        self.assertTrue(all(row["series_id"] == self.daily["id"] for row in rows))
+        self.assertEqual(self.db.prepared_chart_series(
+            [self.daily["id"]], "2024-01-01", "2024-01-04", "isel"), [])
+        self.assertEqual(self.db.prepared_chart_series([], "2024-01-01", "2024-01-04"), [])
+        self.assertEqual(self.db.prepared_chart_series(["level"], None, None), [])
+        self.assertEqual(len(self.db.prepared_chart_series(
+            ["level"], "2024-01-03", "2024-01-03", "isel")), 1)
+
+    def test_prepared_figure_assigns_multiple_measurements_and_preserves_gaps(self):
+        self.db.prepare_measurements([self.daily["id"], "level"])
+        rows = self.db.prepared_chart_series(
+            [self.daily["id"], "level"], "2024-01-02", "2024-01-04")
+        figure = prepared_chart(rows, [self.daily["id"], "level"], ["level"],
+                                "2024-01-02", "2024-01-04", "gail:run")
+        self.assertEqual([trace.yaxis for trace in figure.data], ["y", "y", "y2"])
+        self.assertEqual(list(figure.data[0].y), [None, None, 5])
+        self.assertTrue(all(trace.connectgaps is False for trace in figure.data))
+        self.assertEqual(figure.layout.yaxis.title.text, "m³/s / cm")
+        self.assertEqual(figure.layout.yaxis2.title.text, "cm")
+        self.assertEqual(figure.layout.yaxis2.side, "right")
+        self.assertEqual(figure.layout.yaxis2.overlaying, "y")
+        right_only = prepared_chart(rows, [], ["level"], "2024-01-02", "2024-01-04")
+        self.assertEqual([trace.yaxis for trace in right_only.data], ["y2"])
+        self.assertIn("Select prepared", prepared_chart([], [], [], None, None)
+                      .layout.annotations[0].text)
+
+    def test_chart_controls_refresh_on_success_retain_valid_choices_and_reset_rivers(self):
+        self.add_weather()
+        app = create_app(self.db)
+        empty = self.chart_controls(app, "gail")
+        self.assertEqual(empty[1:5], ([], [], [], []))
+        self.assertIn("No prepared dataset", empty[-1])
+        self.assertEqual(self.chart_controls(app, "gail", empty[0]), (no_update,) * 10)
+        manager = app.flowmorrow_preparation
+        manager.start([self.daily["id"], "level", "rain"], background=False)
+        saved = self.chart_controls(app, "gail", empty[0])
+        self.assertEqual([o["value"] for o in saved[1]], ["geosphere:1"])
+        self.assertEqual([o["value"] for o in saved[2]], ["1"])
+        self.assertIn("cm", saved[2][0]["label"])
+        self.assertEqual(saved[5:9], ("2024-01-02", "2024-01-04") * 2)
+        manager.start(["empty"], background=False)
+        self.assertEqual(self.chart_controls(app, "gail", saved[0], ["geosphere:1"], ["1"]),
+                         (no_update,) * 10)
+        manager.start(["level"], background=False)
+        replaced = self.chart_controls(app, "gail", saved[0], ["geosphere:1", "1"], ["1"])
+        self.assertEqual(replaced[3:5], ([], ["1"]))
+        switched = self.chart_controls(app, "isel", replaced[0], [], ["1"])
+        self.assertEqual(switched[3:7], ([], [], None, None))
+
+    def test_chart_reloads_persisted_dataset_when_startup_cache_is_empty_and_on_tab_entry(self):
+        self.add_weather()
+        app = create_app(self.db)
+        self.assertIsNone(app.flowmorrow_preparation.snapshot("gail")["saved"])
+        self.db.prepare_measurements([self.daily["id"], "rain"])
+        saved = self.chart_controls(app, "gail")
+        self.assertEqual(saved[5:7], ("2024-01-01", "2024-01-04"))
+        self.assertEqual(len(saved[1]), 1)
+        self.assertEqual(len(saved[2]), 1)
+        for tab in ("main-tabs", "model-tabs"):
+            restored = self.chart_controls(app, "gail", saved[0], ["geosphere:1"], ["1"], tab)
+            self.assertEqual(restored[1:3], saved[1:3])
+            self.assertEqual(restored[3:5], (["geosphere:1"], ["1"]))
+            self.assertEqual(restored[5:7], saved[5:7])
+        render = self.callback(app, "preparation-start.disabled")
+        rendered = render([], [], None, "gail", None, 0)
+        self.assertNotIn("No dataset", str(rendered[5]))
+        app.flowmorrow_preparation.guard.acquire()
+        try:
+            with patch.object(self.db, "prepared_summary", side_effect=AssertionError("Worker owns DB")):
+                self.assertEqual(self.chart_controls(
+                    app, "gail", saved[0], ["geosphere:1"], ["1"]), (no_update,) * 10)
+                self.assertNotIn("No dataset", str(render([], [], None, "gail", None, 0)[5]))
+        finally:
+            app.flowmorrow_preparation.guard.release()
+
+    def test_chart_callback_handles_stale_context_busy_empty_and_invalid_ranges(self):
+        self.add_weather()
+        self.db.prepare_measurements([self.daily["id"], "level", "rain"])
+        app = create_app(self.db)
+        context = self.chart_controls(app, "gail")[0]
+        render = self.callback(app, "preparation-chart.figure")
+        args = (context, ["geosphere:1", "1"], ["1", "geosphere:1"], "2024-01-02", "2024-01-04")
+        figure = render(*args, "gail", 0)
+        self.assertEqual([trace.yaxis for trace in figure.data], ["y", "y2", "y2"])
+        self.assertEqual(figure.layout.xaxis.type, "date")
+        self.assertEqual(list(figure.layout.xaxis.range), ["2024-01-02", "2024-01-04"])
+        with patch.object(self.db, "prepared_chart_series", side_effect=AssertionError("Unexpected read")):
+            stale = render(*args, "isel", 0)
+            self.assertFalse(stale.data)
+            invalid = render(context, [], [], "2024-02-01", "2024-01-01", "gail", 0)
+            self.assertIn("valid inclusive", invalid.layout.annotations[0].text)
+            app.flowmorrow_preparation.guard.acquire()
+            try:
+                busy = render(*args, "gail", 1)
+                self.assertIn("running", busy.layout.annotations[0].text)
+            finally:
+                app.flowmorrow_preparation.guard.release()
+        self.assertEqual(len(render(*args, "gail", 2).data), 3)
+        empty = render(context, ["unknown"], [], "2024-01-02", "2024-01-04", "gail", 3)
+        self.assertFalse(empty.data)
 
     def test_worker_progress_is_readable_while_database_is_locked_and_duplicate_start_rejected(self):
         manager = PreparationManager(self.db)

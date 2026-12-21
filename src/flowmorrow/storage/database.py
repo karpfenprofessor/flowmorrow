@@ -363,6 +363,23 @@ class Database:
             row["missing_percentage"] = 100 * row["missing_count"] / expected if expected else None
         return rows
 
+    def prepared_chart_series(self, series_ids, start, end, river="gail"):
+        """Read only the published snapshot, independent of source/station selections."""
+        get_river(river)
+        if not series_ids or not start or not end:
+            return []
+        placeholders = ",".join("?" for _ in series_ids)
+        return self.query(f"""
+            SELECT m.series_id, m.station_id, m.station_name, m.parameter, m.unit,
+                o.day, o.value
+            FROM prepared_measurements m
+            JOIN prepared_observations o
+                ON o.river_id=m.river_id AND o.series_id=m.series_id
+            WHERE m.river_id=? AND m.series_id IN ({placeholders})
+                AND o.day BETWEEN ? AND ?
+            ORDER BY m.series_id, o.day
+        """, [river, *series_ids, start, end])
+
     def prepared_summary(self, river="gail"):
         get_river(river)
         with self.lock:
@@ -376,7 +393,8 @@ class Database:
                 return None
             summary = rows[0]
             summary["measurements"] = self.query("""
-                SELECT series_id, station_name, parameter, unit, valid_count, missing_count
+                SELECT series_id, station_id, station_name, kind, parameter, unit,
+                    valid_count, missing_count
                 FROM prepared_measurements WHERE river_id=? ORDER BY station_name, parameter, series_id
             """, [river])
             return summary
