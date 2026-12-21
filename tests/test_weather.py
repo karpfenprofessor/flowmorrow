@@ -515,9 +515,9 @@ class WeatherStorageTests(unittest.TestCase):
         self.assertEqual({trace.name: (trace.marker.color, trace.marker.symbol, trace.marker.size)
                           for trace in figure.data}, {
             "Water · selected": ("#0072B2", "circle", 14),
-            "Water · not selected": ("#9ca3af", "circle", 8),
+            "Water · not selected": ("#9ca3af", "circle", 10),
             "Weather · selected": ("#15803D", "circle", 14),
-            "Weather · not selected": ("#9ca3af", "circle", 8),
+            "Weather · not selected": ("#9ca3af", "circle", 10),
         })
         self.assertEqual({sid for trace in figure.data for sid in trace.customdata},
                          {"1", "2", "geosphere:1", "geosphere:2"})
@@ -526,8 +526,13 @@ class WeatherStorageTests(unittest.TestCase):
         self.assertEqual([trace.name for trace in figure.data[-2:]],
                          ["Water · selected", "Weather · selected"])
         for trace in figure.data:
-            self.assertTrue(all(f"Selection: {trace.name.split(' · ')[1]}" in text
-                                for text in trace.text))
+            if trace.name.startswith("Weather"):
+                for text in trace.text:
+                    self.assertEqual([line.split(": ", 1)[0] for line in text.split("<br>")],
+                                     ["Station", "GeoSphere ID", "Status", "Available measurements"])
+            else:
+                self.assertTrue(all(f"Selection: {trace.name.split(' · ')[1]}" in text
+                                    for text in trace.text))
 
     def test_changing_selection_updates_colour_and_size_but_preserves_map_view(self):
         self.db.save_stations([weather_station(1)], kinds=["weather"])

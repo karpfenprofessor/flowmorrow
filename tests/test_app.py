@@ -216,11 +216,13 @@ class AppLayoutTests(unittest.TestCase):
             "Water · selected", "Weather · selected", "Not selected · either type",
         ])
         self.assertEqual([entry.children[0].children for entry in legend.children],
-                         ["●", "●", "●"])
-        self.assertEqual([entry.children[0].style["color"] for entry in legend.children],
-                         ["#0072B2", "#15803D", "#9ca3af"])
-        self.assertEqual([entry.children[0].style["fontSize"] for entry in legend.children],
-                         ["22px", "22px", "13px"])
+                          [None, None, None])
+        self.assertEqual([entry.children[0].style["backgroundColor"] for entry in legend.children],
+                          ["#0072B2", "#15803D", "#9ca3af"])
+        self.assertEqual([entry.children[0].style["width"] for entry in legend.children],
+                          ["14px", "14px", "10px"])
+        self.assertEqual([entry.children[0].style["height"] for entry in legend.children],
+                          ["14px", "14px", "10px"])
         self.assertEqual(legend.to_plotly_json()["props"]["aria-label"], "Station map legend")
         self.assertFalse(find(app.layout, "station-map").figure.layout.showlegend)
 

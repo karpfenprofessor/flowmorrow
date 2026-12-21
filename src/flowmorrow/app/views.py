@@ -25,6 +25,8 @@ COLORS = {
     "weather": "#15803D",
 }
 UNSELECTED_COLOR = "#9ca3af"
+SELECTED_MARKER_SIZE = 14
+UNSELECTED_MARKER_SIZE = 10
 
 
 def station_map_style():
@@ -64,7 +66,8 @@ def station_map(stations, selected, river="gail"):
             mode="markers", name=f"{kind.capitalize()} · {status}",
             customdata=[s["id"] for s in group],
             marker={"color": color if status == "selected" else UNSELECTED_COLOR,
-                    "size": 14 if status == "selected" else 10, "symbol": "circle"},
+                    "size": SELECTED_MARKER_SIZE if status == "selected" else UNSELECTED_MARKER_SIZE,
+                    "symbol": "circle"},
             text=[
                 (f"Station: {s['name']}<br>GeoSphere ID: {s['id'].split(':')[-1]}"
                  f"<br>Status: {s['status']}"

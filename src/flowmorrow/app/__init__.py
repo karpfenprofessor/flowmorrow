@@ -8,7 +8,10 @@ from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_upda
 
 from flowmorrow import __version__
 from flowmorrow.app.history import duration, history_view
-from flowmorrow.app.views import COLORS, PARAMETERS, UNSELECTED_COLOR, chart, station_map
+from flowmorrow.app.views import (
+    COLORS, PARAMETERS, SELECTED_MARKER_SIZE, UNSELECTED_COLOR, UNSELECTED_MARKER_SIZE,
+    chart, station_map,
+)
 from flowmorrow.formatting import measurement_label
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
@@ -174,16 +177,16 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                 className="muted"),
                         html.Ul([
                             html.Li([
-                                html.Span("●", className="station-map-symbol",
-                                          style={"color": color,
-                                                 "fontSize": "22px" if selected else "13px"},
+                                 html.Span(className="station-map-symbol",
+                                           style={"backgroundColor": color,
+                                                  "width": f"{size}px", "height": f"{size}px"},
                                           **{"aria-hidden": "true"}),
                                 label,
                             ])
-                            for label, color, selected in (
-                                ("Water · selected", COLORS["water"], True),
-                                ("Weather · selected", COLORS["weather"], True),
-                                ("Not selected · either type", UNSELECTED_COLOR, False),
+                             for label, color, size in (
+                                 ("Water · selected", COLORS["water"], SELECTED_MARKER_SIZE),
+                                 ("Weather · selected", COLORS["weather"], SELECTED_MARKER_SIZE),
+                                 ("Not selected · either type", UNSELECTED_COLOR, UNSELECTED_MARKER_SIZE),
                             )
                         ], className="station-map-legend", **{"aria-label": "Station map legend"}),
                         dcc.Graph(id="station-map", figure=station_map([], [])),
