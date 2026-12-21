@@ -84,6 +84,20 @@ class PreparationBrowserTests(unittest.TestCase):
                                 && graph.data.filter(t => t.yaxis === 'y').length === 2
                                 && graph.data.some(t => t.y.includes(null));
                         }""")
+                        dates = page.locator("#preparation-chart-dates input")
+                        dates.nth(0).fill("2024-01-02")
+                        dates.nth(0).press("Tab")
+                        page.wait_for_function("""() => {
+                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
+                            return graph?.data.length === 4 && graph.data.every(t => t.x.length === 2);
+                        }""")
+                        page.locator("#preparation-chart-reset-dates").click()
+                        expect(dates.nth(0)).to_have_value("2024-01-01")
+                        expect(dates.nth(1)).to_have_value("2024-01-03")
+                        page.wait_for_function("""() => {
+                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
+                            return graph?.data.length === 4 && graph.data.every(t => t.x.length === 3);
+                        }""")
                         # Re-enter the tab with persisted chart context, then reload the browser.
                         page.get_by_text("Historical Measurements", exact=True).click()
                         page.get_by_text("Model", exact=True).click()
