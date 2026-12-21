@@ -16,6 +16,10 @@ body {
     min-height: 100vh;
 }
 
+#main-tabs .tab {
+    padding: 10px 20px;
+}
+
 .app-header {
     position: sticky;
     top: 0;
@@ -129,7 +133,7 @@ body {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
     gap: 24px;
-    padding: clamp(20px, 4vw, 48px);
+    padding: 24px clamp(20px, 4vw, 48px) clamp(20px, 4vw, 48px);
 }
 
 /* Future content containers sit side by side or stack as space allows. */
