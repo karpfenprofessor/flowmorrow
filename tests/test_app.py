@@ -41,6 +41,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(title.children[0], "Flowmorrow")
         self.assertEqual(dropdown.id, "river-selector")
         self.assertEqual(dropdown.options[0]["value"], "gail")
+        self.assertEqual(dropdown.options[1], {"label": "Isel", "value": "isel"})
         self.assertEqual(dropdown.value, "gail")
         self.assertEqual(dropdown.placeholder, "Select a river")
 
@@ -126,11 +127,11 @@ class AppLayoutTests(unittest.TestCase):
         app = self.app()
         self.assertEqual(find(app.layout, "sync-button").children, "Check for New Station Data")
         self.assertEqual(find(app.layout, "clear-data").children, "Clear Data")
-        self.assertIsNone(find(app.layout, "action-status"))
+        self.assertIsNotNone(find(app.layout, "action-status"))
         layout = app.server.test_client().get("/_dash-layout").get_data(as_text=True)
         for text in ("This does not search for additional stations",
                      "The station list and saved selections are kept",
-                     "Deleted data is not restored if discovery fails",
+                      "Shared measurements are retained",
                      "Colours do not indicate station health",
                      "different reference elevations"):
             self.assertIn(text, layout)
@@ -139,7 +140,7 @@ class AppLayoutTests(unittest.TestCase):
         table = find(self.app().layout, "sync-stations-table")
         self.assertIn("Gaps may exist", table.tooltip_header["coverage"])
         self.assertIn("not the date of the latest measurement", table.tooltip_header["last_success"])
-        self.assertIn("eHYD", table.tooltip_header["id"])
+        self.assertIn("eHYD", table.tooltip_header["station_id"])
         self.assertIsNone(table.tooltip_duration)
 
     def test_refresh_keeps_checkboxes_visible_and_locks_clear_data_while_busy(self):
@@ -148,7 +149,7 @@ class AppLayoutTests(unittest.TestCase):
                         if "sync-details.children" in key)
         with patch.object(type(app.flowmorrow_sync), "busy", new_callable=unittest.mock.PropertyMock,
                           return_value=True):
-            result = callback(0, None, [], None, None, 0)
+            result = callback(0, None, "gail", [], None, None, 0)
         self.assertTrue(result[8])
         self.assertEqual(find(app.layout, "sync-stations-table").row_selectable, "multi")
         self.assertFalse(any("row_selectable" in key for key in app.callback_map))
@@ -157,11 +158,14 @@ class AppLayoutTests(unittest.TestCase):
         app = self.app()
         callback = app.callback_map["selection-status.children"]["callback"].__wrapped__
         with patch.object(app.flowmorrow_sync, "apply_selection") as apply:
-            self.assertEqual(callback(["1"], [{"id": "1"}]), "")
-            apply.assert_called_once_with(["1"])
+            self.assertEqual(callback(["gail:1"], [{"id": "1", "river_id": "gail"}],
+                                      "gail", [{"id": "gail:1"}]), "")
+            apply.assert_called_once_with(["1"], "gail")
         with patch.object(app.flowmorrow_sync, "apply_selection",
                           side_effect=RuntimeError("busy")):
-            self.assertIn("Could not save selection: busy", callback(["1"], [{"id": "1"}]))
+            self.assertIn("Could not save selection: busy",
+                          callback(["gail:1"], [{"id": "1", "river_id": "gail"}],
+                                   "gail", [{"id": "gail:1"}]))
 
     def test_each_sync_click_reopens_log_with_a_new_key(self):
         app = self.app()
@@ -193,7 +197,7 @@ class AppLayoutTests(unittest.TestCase):
         app = self.app()
         callback = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
                         if "sync-details.children" in key)
-        result = callback(0, None, [], None, None, 0)
+        result = callback(0, None, "gail", [], None, None, 0)
         self.assertEqual(result[1], "Failed: Sync failed")
         self.assertIn("UTC  1 (HZB 1) / Catalogue check: failed", result[5])
         self.assertIn("; duration: ", result[5])

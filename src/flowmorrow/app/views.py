@@ -6,6 +6,7 @@ from datetime import date
 import plotly.graph_objects as go
 
 from flowmorrow.providers.ehyd import regular_observations
+from flowmorrow.rivers import get_river
 
 
 PARAMETERS = {
@@ -16,7 +17,8 @@ PARAMETERS = {
 COLORS = {"selected": "#238636", "excluded": "#c24132"}
 
 
-def station_map(stations, selected):
+def station_map(stations, selected, river="gail"):
+    config = get_river(river)
     fig = go.Figure()
     for status, color in COLORS.items():
         group = [s for s in stations
@@ -38,9 +40,10 @@ def station_map(stations, selected):
             hovertemplate="%{text}<extra></extra>",
         ))
     fig.update_layout(
-        map={"style": "open-street-map", "center": {"lon": 13.25, "lat": 46.64}, "zoom": 8},
+        map={"style": "open-street-map", "center": {"lon": config.lon, "lat": config.lat},
+             "zoom": config.zoom},
         margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=420,
-        uirevision="gail-map", legend={"orientation": "h"}, clickmode="none",
+        uirevision=f"{river}-map", legend={"orientation": "h"}, clickmode="none",
     )
     return fig
 

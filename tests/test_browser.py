@@ -16,12 +16,106 @@ from test_history import FakeClient
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
                      "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
 class BrowserTests(unittest.TestCase):
+    def test_switch_rivers_with_shared_measurements_and_independent_checkboxes(self):
+        from playwright.sync_api import sync_playwright, expect
+        from werkzeug.serving import make_server
+        from test_history import station
+
+        def offline_map(stations, selected, river="gail"):
+            figure = station_map(stations, selected, river)
+            figure.update_layout(map_style="white-bg")
+            return figure
+
+        with TemporaryDirectory() as directory, patch("flowmorrow.app.station_map", offline_map):
+            db = Database(directory)
+            client = FakeClient()
+            client.discover = Mock(side_effect=lambda river: (
+                [station("1"), station("2")] if river == "gail"
+                else [station("1"), station("3")]))
+            manager = SyncManager(db, lambda: client)
+            app = create_app(db, manager)
+            server = make_server("127.0.0.1", 0, app.server, threaded=True)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(
+                        channel=os.environ.get("FLOWMORROW_BROWSER_CHANNEL", "chrome"),
+                        headless=True,
+                    )
+                    page = browser.new_page(viewport={"width": 1500, "height": 1100})
+                    page.route("**/*", lambda route: route.continue_()
+                               if route.request.url.startswith("http://127.0.0.1:")
+                               else route.abort())
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.goto(f"http://127.0.0.1:{server.server_port}")
+                    expect(page.locator("#discovery-status")).to_contain_text(
+                        "2 stations discovered", timeout=20000)
+
+                    def choose(label):
+                        field = page.locator("#river-selector input")
+                        field.fill(label)
+                        field.press("Enter")
+
+                    def checkbox(sid):
+                        return page.locator("#sync-stations-table tr").filter(
+                            has_text=f"Station {sid}").get_by_role("checkbox")
+
+                    checkbox("1").check()
+                    expect(page.locator("#sync-button")).to_be_enabled(timeout=10000)
+                    page.locator("#sync-button").click()
+                    expect(page.locator("#sync-status")).to_contain_text(
+                        "1 series imported", timeout=20000)
+                    choose("Isel")
+                    expect(checkbox("3")).to_be_visible(timeout=20000)
+                    expect(checkbox("1")).not_to_be_checked()
+                    expect(page.locator("#sync-button")).to_be_disabled()
+                    self.assertEqual(db.enabled_ids("gail"), ["1"])
+                    self.assertEqual(db.enabled_ids("isel"), [])
+                    expect(page.get_by_role("textbox", name="End Date", exact=True)).to_have_value("2023-12-31")
+                    checkbox("1").check()
+                    expect(page.locator("#sync-button")).to_be_enabled(timeout=10000)
+                    page.wait_for_function(
+                        "() => document.querySelector('#discharge-chart .js-plotly-plot').data.length === 1")
+                    # Previously downloaded data is shown without an Isel download.
+                    self.assertEqual(db.query("SELECT river_id FROM sync_runs"), [{"river_id": "gail"}])
+                    page.locator("#sync-button").click()
+                    expect(page.locator("#sync-status")).to_contain_text(
+                        "1 series imported", timeout=20000)
+                    self.assertEqual(len(db.query("SELECT * FROM observations")), 4)
+                    self.assertEqual(len(list(db.archives.glob("*.csv"))), 1)
+                    checkbox("1").uncheck()
+                    expect(page.locator("#sync-button")).to_be_disabled(timeout=10000)
+                    choose("Gail")
+                    expect(checkbox("2")).to_be_visible(timeout=10000)
+                    expect(checkbox("1")).to_be_checked()
+                    choose("Isel")
+                    expect(checkbox("3")).to_be_visible(timeout=10000)
+                    expect(checkbox("1")).not_to_be_checked()
+                    expect(page.locator("#clear-data")).to_be_enabled(timeout=10000)
+                    page.once("dialog", lambda dialog: dialog.accept())
+                    page.locator("#clear-data").click()
+                    expect(page.locator("#action-status")).to_contain_text(
+                        "retained data for 1 shared stations", timeout=10000)
+                    self.assertEqual(len(db.query("SELECT * FROM observations")), 4)
+                    self.assertEqual(db.enabled_ids("gail"), ["1"])
+                    self.assertEqual(client.discover.call_count, 2)
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=10)
+                manager.guard.acquire(timeout=10)
+                manager.guard.release()
+                db.close()
+
     def test_table_selection_reload_and_date_range(self):
         from playwright.sync_api import sync_playwright, expect
         from werkzeug.serving import make_server
 
-        def offline_map(stations, selected):
-            figure = station_map(stations, selected)
+        def offline_map(stations, selected, river="gail"):
+            figure = station_map(stations, selected, river)
             figure.update_layout(map_style="white-bg")
             return figure
 
@@ -112,8 +206,6 @@ class BrowserTests(unittest.TestCase):
                         "stations-data" in (r.request.post_data or ""), timeout=10000):
                         pass
                     expect(start).to_have_value("2023-12-01")
-                    page.locator("#latest-range").click()
-                    expect(start).to_have_value("2023-01-01")
                     page.reload()
                     expect(checkbox).to_be_checked()
                     expect(page.locator("#sync-details")).not_to_be_visible()
@@ -124,21 +216,21 @@ class BrowserTests(unittest.TestCase):
                     self.assertEqual(client.discover.call_count, 1)
                     page.once("dialog", lambda dialog: dialog.dismiss())
                     page.locator("#refresh-stations").click()
-                    expect(page.locator("#action-status")).to_have_count(0)
+                    expect(page.locator("#action-status")).to_be_empty()
                     self.assertEqual(db.enabled_ids(), ["1"])
                     self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
                     self.assertEqual(client.discover.call_count, 1)
                     page.locator("#discovery-log-panel summary").click()
                     expect(page.locator("#discovery-log")).not_to_be_visible()
-                    def delayed_discovery():
+                    def delayed_discovery(river):
                         if not release_discovery.wait(20):
                             raise RuntimeError("Test did not release discovery")
-                        return FakeClient().discover()
+                        return FakeClient().discover(river)
                     client.discover.side_effect = delayed_discovery
                     page.once("dialog", lambda dialog: dialog.accept())
                     page.locator("#refresh-stations").click()
                     expect(page.locator("#discovery-log")).to_be_visible()
-                    expect(page.locator("#discovery-log")).to_contain_text("Cleared previous data")
+                    expect(page.locator("#discovery-log")).to_contain_text("shared data retained")
                     expect(page.locator("#discovery-log")).to_contain_text("Querying available stations")
                     self.assertNotIn("Discovery success", page.locator("#discovery-log").inner_text())
                     release_discovery.set()
@@ -152,15 +244,15 @@ class BrowserTests(unittest.TestCase):
                     expect(checkbox).not_to_be_checked()
                     self.assertEqual(client.discover.call_count, 2)
                     self.assertEqual(db.enabled_ids(), [])
-                    self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 0)
-                    self.assertEqual(list(db.archives.iterdir()), [])
-                    self.assertEqual(len(db.query("SELECT * FROM sync_runs")), 0)
+                    self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+                    self.assertEqual(len(list(db.archives.iterdir())), 1)
+                    self.assertEqual(len(db.query("SELECT * FROM sync_runs")), 2)
                     self.assertEqual(len(db.query("SELECT * FROM discovery_runs")), 1)
                     checkbox.check()
                     expect(page.locator("#sync-button")).to_be_enabled(timeout=10000)
                     page.locator("#sync-button").click()
-                    expect(page.locator("#sync-history .history-run")).to_have_count(1, timeout=20000)
-                    expect(page.locator("#sync-history .history-run > summary .history-badge")).to_have_text(
+                    expect(page.locator("#sync-history .history-run")).to_have_count(3, timeout=20000)
+                    expect(page.locator("#sync-history .history-run > summary .history-badge").first).to_have_text(
                         "Successful", timeout=20000)
                     expect(page.locator("#clear-data")).to_be_enabled(timeout=20000)
                     page.once("dialog", lambda dialog: dialog.accept())

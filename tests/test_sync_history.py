@@ -31,9 +31,10 @@ class SyncHistoryTests(unittest.TestCase):
         self.client = FakeClient()
         self.manager = SyncManager(self.db, lambda: self.client)
         self.app = create_app(self.db, self.manager)
-        self.refresh = next(value["callback"].__wrapped__
-                            for key, value in self.app.callback_map.items()
-                            if "sync-details.children" in key)
+        callback = next(value["callback"].__wrapped__
+                        for key, value in self.app.callback_map.items()
+                        if "sync-details.children" in key)
+        self.refresh = lambda ticks, request, *state: callback(ticks, request, "gail", *state)
 
     def sync(self):
         self.manager.discover_now()
@@ -127,7 +128,9 @@ class SyncHistoryTests(unittest.TestCase):
     def test_latest_twenty_runs_and_items_only(self):
         for n in range(22):
             run = f"run-{n:02}"
-            self.db.execute("INSERT INTO sync_runs VALUES (?, ?, ?, 'success', '')",
+            self.db.execute("""INSERT INTO sync_runs
+                            (id, started_at, finished_at, status, message)
+                            VALUES (?, ?, ?, 'success', '')""",
                             [run, f"2026-12-{n + 1:02}T12:00:00", f"2026-12-{n + 1:02}T12:01:00"])
             self.db.start_item(run, "1")
         result = self.refresh(0, None, [], None, None, 0)

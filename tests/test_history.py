@@ -106,7 +106,7 @@ class FakeClient:
         self.body = csv_body()
         self.fail = False
 
-    def discover(self):
+    def discover(self, river="gail"):
         return [station(), station("2")]
 
     def series(self, sid):
@@ -201,13 +201,13 @@ class StorageSyncTests(unittest.TestCase):
                 self.db.import_values(series(), parsed, "test", "x", "hash")
         self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
 
-    def test_removed_station_kept_but_marked_unavailable(self):
+    def test_removed_membership_does_not_withdraw_shared_station_data(self):
         self.manager.sync_now()
         self.db.save_stations([station("2")])
-        retained = next(s for s in self.db.stations() if s["id"] == "1")
-        self.assertEqual(retained["status"], "unavailable")
-        self.assertEqual(retained["discharge_available"], 0)
-        self.assertEqual(retained["last_discharge"], date(2023, 12, 31))
+        self.assertEqual([s["id"] for s in self.db.stations()], ["2"])
+        self.assertEqual(self.db.query("SELECT status FROM stations WHERE id='1'")[0]["status"], "synced")
+        self.assertTrue(self.db.query("SELECT available FROM series")[0]["available"])
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
 
     def test_selector_parameter_date_filter_and_chart_gap(self):
         self.manager.sync_now()
@@ -289,7 +289,7 @@ class StorageSyncTests(unittest.TestCase):
         connection = self.db.connection
         with patch.object(self.db, "connection", wraps=connection) as con:
             def execute(sql, params=None):
-                if "DELETE FROM observations" in sql:
+                if "DELETE FROM river_stations" in sql:
                     raise ValueError("simulated database failure")
                 return connection.execute(sql, params or [])
             con.execute.side_effect = execute
@@ -299,33 +299,35 @@ class StorageSyncTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.db.archives.iterdir()), original_files)
         self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
 
-    def test_reload_resets_data_selections_catalogue_and_logs_before_discovery(self):
+    def test_reload_resets_memberships_and_selections_but_retains_shared_records(self):
         self.manager.sync_now()
         self.db.save_stations([station("9")])
-        def discover():
-            for table in ("stations", "series", "observations", "sync_runs", "sync_items"):
-                self.assertEqual(self.db.query(f"SELECT count(*) n FROM {table}")[0]["n"], 0)
-            self.assertEqual(list(self.db.archives.iterdir()), [])
+        def discover(river):
+            self.assertEqual(river, "gail")
+            self.assertEqual(self.db.stations(), [])
+            self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
+            self.assertEqual(len(list(self.db.archives.iterdir())), 1)
             self.assertEqual(len(self.db.query("SELECT * FROM discovery_runs")), 1)
             return [station(), station("3")]
         self.client.discover = Mock(side_effect=discover)
         self.assertTrue(self.manager.reload_stations("gail", background=False))
         self.assertEqual({s["id"] for s in self.db.stations()}, {"1", "3"})
         self.assertEqual(self.db.enabled_ids(), [])
-        self.assertEqual(self.db.default_range(), (None, None))
+        self.assertEqual(self.db.default_range()[1], "2023-12-31")
         self.assertEqual(self.db.query("SELECT status FROM discovery_runs")[0]["status"], "success")
 
-    def test_reload_failure_does_not_restore_old_data(self):
+    def test_reload_failure_retains_shared_records_without_restoring_memberships(self):
         self.manager.sync_now()
         self.client.discover = Mock(side_effect=RuntimeError("Offline"))
         self.manager.reload_stations("gail", background=False)
         self.assertEqual(self.db.stations(), [])
-        self.assertEqual(self.db.query("SELECT * FROM sync_runs"), [])
-        self.assertEqual(list(self.db.archives.iterdir()), [])
+        self.assertEqual(len(self.db.query("SELECT * FROM sync_runs")), 1)
+        self.assertEqual(len(list(self.db.archives.iterdir())), 1)
+        self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
         self.assertEqual(self.db.query("SELECT status FROM discovery_runs")[0]["status"], "failed")
         messages = [row["message"] for row in self.db.query(
             "SELECT message FROM discovery_events ORDER BY created_at, rowid")]
-        self.assertIn("Cleared previous data", messages[0])
+        self.assertIn("shared data retained", messages[0])
         self.assertIn("Querying available stations", messages[1])
         self.assertEqual(messages[-1], "Discovery failed: Offline")
 
