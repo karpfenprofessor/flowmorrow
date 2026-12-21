@@ -21,26 +21,50 @@ PARAMETERS = {
     "fresh_snow": ("Fresh snow (manual)", "cm"),
 }
 COLORS = {
-    "water": {"selected": "#2563eb", "excluded": "#9ca3af"},
-    "weather": {"selected": "#eab308", "excluded": "#dc2626"},
+    "water": "#0072B2",
+    "weather": "#15803D",
 }
+UNSELECTED_COLOR = "#9ca3af"
+
+
+def station_map_style():
+    return {
+        "version": 8,
+        "glyphs": "https://fonts.openmaptiles.org/{fontstack}/{range}.pbf",
+        "sources": {
+            "opentopomap": {
+                "type": "raster",
+                "tiles": ["https://a.tile.opentopomap.org/{z}/{x}/{y}.png"],
+                "tileSize": 256,
+                "maxzoom": 17,
+                "attribution": 'Map data: © <a href="https://www.openstreetmap.org/copyright">'
+                               'OpenStreetMap</a> contributors, SRTM | Map style: © '
+                               '<a href="https://opentopomap.org">OpenTopoMap</a> '
+                               '(<a href="https://creativecommons.org/licenses/by-sa/3.0/">'
+                               "CC-BY-SA</a>)",
+            },
+        },
+        "layers": [{"id": "opentopomap", "type": "raster", "source": "opentopomap"}],
+    }
 
 
 def station_map(stations, selected, river="gail"):
     config = get_river(river)
     fig = go.Figure()
     for kind, status, color in [
-        (kind, status, color) for kind, statuses in COLORS.items() for status, color in statuses.items()
+        (kind, status, color) for status in ("not selected", "selected")
+        for kind, color in COLORS.items()
     ]:
         group = [s for s in stations if s.get("kind", "water") == kind
-                 and ("selected" if s["id"] in selected else "excluded") == status]
+                 and ("selected" if s["id"] in selected else "not selected") == status]
         if not group:
             continue
         fig.add_trace(go.Scattermap(
             lon=[s["lon"] for s in group], lat=[s["lat"] for s in group],
             mode="markers", name=f"{kind.capitalize()} · {status}",
             customdata=[s["id"] for s in group],
-            marker={"color": color, "size": 16 if kind == "weather" else 11},
+            marker={"color": color if status == "selected" else UNSELECTED_COLOR,
+                    "size": 14 if status == "selected" else 8, "symbol": "circle"},
             text=[
                 (f"{s['name']} · Weather<br>GeoSphere {s['id'].split(':')[-1]}"
                  if kind == "weather" else
@@ -48,16 +72,16 @@ def station_map(stations, selected, river="gail"):
                 + f"{' · closed' if s['closed'] else ''}<br>"
                 + (f"Measurements: {s.get('measurements') or 'not verified'}" if kind == "weather" else
                    f"Discharge: {s['first_discharge'] or '—'} → {s['last_discharge'] or '—'}")
-                + f"<br>Selection: {'selected' if s['id'] in selected else 'excluded'}"
+                + f"<br>Selection: {status}"
                 f"<br>Status: {s['status']}" for s in group
             ],
             hovertemplate="%{text}<extra></extra>",
         ))
     fig.update_layout(
-        map={"style": "open-street-map", "center": {"lon": config.lon, "lat": config.lat},
+        map={"style": station_map_style(), "center": {"lon": config.lon, "lat": config.lat},
              "zoom": config.zoom},
         margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=420,
-        uirevision=f"{river}-map", legend={"orientation": "h"}, clickmode="none",
+        uirevision=f"{river}-map", showlegend=False, clickmode="none",
     )
     return fig
 

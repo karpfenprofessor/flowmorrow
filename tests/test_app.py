@@ -205,6 +205,25 @@ class AppLayoutTests(unittest.TestCase):
                      "different reference elevations"):
             self.assertIn(text, layout)
 
+    def test_map_legend_always_explains_selected_types_and_shared_unselected_style(self):
+        app = self.app()
+        main = find(app.layout, "main-tabs").children[0].children[0]
+        map_panel = next(panel for panel in main.children
+                         if find(panel, "station-map") is not None)
+        legend = next(child for child in map_panel.children
+                      if getattr(child, "className", None) == "station-map-legend")
+        self.assertEqual([entry.children[1] for entry in legend.children], [
+            "Water · selected", "Weather · selected", "Not selected · either type",
+        ])
+        self.assertEqual([entry.children[0].children for entry in legend.children],
+                         ["●", "●", "●"])
+        self.assertEqual([entry.children[0].style["color"] for entry in legend.children],
+                         ["#0072B2", "#15803D", "#9ca3af"])
+        self.assertEqual([entry.children[0].style["fontSize"] for entry in legend.children],
+                         ["22px", "22px", "13px"])
+        self.assertEqual(legend.to_plotly_json()["props"]["aria-label"], "Station map legend")
+        self.assertFalse(find(app.layout, "station-map").figure.layout.showlegend)
+
     def test_station_table_omits_storage_columns_and_explains_sync_time(self):
         table = find(self.app().layout, "sync-stations-table")
         for field in ("coverage", "stored_rows"):
