@@ -150,6 +150,9 @@ def layout():
                     html.Label("Date range (inclusive)"),
                     dcc.DatePickerRange(id="preparation-chart-dates",
                                         display_format="YYYY-MM-DD"),
+                    html.Button("Reset filter", id="preparation-chart-reset-dates",
+                                n_clicks=0, className="secondary",
+                                title="Restore the full saved dataset date range"),
                 ]),
             ], className="chart-controls"),
             html.P(id="preparation-chart-coverage", className="muted"),
@@ -305,17 +308,21 @@ def register_callbacks(app, database):
         Input("river-selector", "value"), Input("preparation-request", "data"),
         Input("preparation-poll", "n_intervals"),
         Input("main-tabs", "value"), Input("model-tabs", "value"),
+        Input("preparation-chart-reset-dates", "n_clicks"),
         State("preparation-chart-context", "data"),
         State("preparation-chart-left", "value"),
         State("preparation-chart-right", "value"),
     )
-    def refresh_chart_controls(river, _request, _tick, _main_tab, _model_tab,
+    def refresh_chart_controls(river, _request, _tick, _main_tab, _model_tab, _reset,
                                previous, left, right):
         snapshot = manager.snapshot(river)
         # The database is authoritative, including preparations saved after app startup.
         # During a run use the cache so progress never waits on the worker's DB lock.
         summary = saved_summary(river, snapshot)
         context = {"river": river, "run_id": summary["run_id"] if summary else None}
+        if ctx.triggered_id == "preparation-chart-reset-dates" and context == previous:
+            start, end = (summary["first_day"], summary["last_day"]) if summary else (None, None)
+            return (no_update,) * 5 + (start, end) + (no_update,) * 3
         if context == previous and ctx.triggered_id not in ("main-tabs", "model-tabs"):
             return (no_update,) * 10
         measurements = summary["measurements"] if summary else []

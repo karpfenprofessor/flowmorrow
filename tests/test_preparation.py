@@ -54,7 +54,7 @@ class PreparationTests(unittest.TestCase):
         callback = self.callback(app, "preparation-chart-context.data")
         with patch("flowmorrow.app.preparation.ctx") as context:
             context.triggered_id = trigger
-            return callback(river, None, 0, "model", "preparation",
+            return callback(river, None, 0, "model", "preparation", 0,
                             previous, left or [], right or [])
 
     def add_weather(self):
@@ -242,6 +242,21 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(replaced[3:5], ([], ["1"]))
         switched = self.chart_controls(app, "isel", replaced[0], [], ["1"])
         self.assertEqual(switched[3:7], ([], [], None, None))
+
+    def test_chart_date_reset_restores_saved_range_without_changing_station_choices(self):
+        self.add_weather()
+        self.db.prepare_measurements([self.daily["id"], "level", "rain"])
+        app = create_app(self.db)
+        saved = self.chart_controls(app, "gail")
+        reset = self.chart_controls(app, "gail", saved[0], ["geosphere:1"], ["1"],
+                                   "preparation-chart-reset-dates")
+        self.assertEqual(reset, (no_update,) * 5 + ("2024-01-02", "2024-01-04")
+                         + (no_update,) * 3)
+        # A river without a prepared dataset remains empty.
+        empty = self.chart_controls(app, "isel")
+        reset = self.chart_controls(app, "isel", empty[0],
+                                   trigger="preparation-chart-reset-dates")
+        self.assertEqual(reset, (no_update,) * 5 + (None, None) + (no_update,) * 3)
 
     def test_chart_reloads_persisted_dataset_when_startup_cache_is_empty_and_on_tab_entry(self):
         self.add_weather()
