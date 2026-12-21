@@ -24,6 +24,9 @@ The main menu and the active tab’s submenu stay below the header as you scroll
 
 ## Explore historical measurements
 
+Open **Historical Measurements → Daily** (selected by default) for station controls
+and charts. The **Hourly** subtab is empty for now.
+
 1. Choose **Gail** or **Isel**. On the first visit, Flowmorrow discovers stations
    without downloading measurements.
 2. Check water or weather stations in their tables, then click **Check for New

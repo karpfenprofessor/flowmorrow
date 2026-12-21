@@ -566,7 +566,7 @@ class WeatherStorageTests(unittest.TestCase):
         weather_table = find(app.layout, "weather-stations-table")
         self.assertEqual([c["id"] for c in water_table.columns],
                          [c["id"] for c in weather_table.columns])
-        panel = find(app.layout, "main-tabs").children[0].children[0].children[1]
+        panel = find(app.layout, "historical-tabs").children[0].children[0].children[1]
         self.assertLess(panel.children.index(water_table), panel.children.index(weather_table))
         heading = next(i for i, child in enumerate(panel.children)
                        if getattr(child, "children", None) == "Weather Stations in the Catchment Area")

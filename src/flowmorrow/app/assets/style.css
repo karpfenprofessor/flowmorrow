@@ -31,12 +31,16 @@ body {
     width: 100%;
 }
 
-#model-tabs, #forecast-tabs {
+#historical-tabs, #model-tabs, #forecast-tabs {
     position: sticky;
     top: calc(var(--header-height, 60px) + var(--main-tabs-height, 42px));
     z-index: 8;
     width: calc(100% / 3);
     margin: 0 auto;
+}
+
+#historical-tabs {
+    margin-left: 0;
 }
 
 #forecast-tabs {
@@ -152,7 +156,7 @@ button.prep-start:disabled { cursor: not-allowed; }
     #preparation-progress::-webkit-progress-value { transition: none; }
 }
 
-:is(#model-tabs, #forecast-tabs) .model-subtab {
+:is(#historical-tabs, #model-tabs, #forecast-tabs) .model-subtab {
     min-width: 0;
     padding: 4px 4px;
     font-size: 13px;
@@ -160,7 +164,7 @@ button.prep-start:disabled { cursor: not-allowed; }
     border-top: 0;
 }
 
-:is(#model-tabs, #forecast-tabs) .model-subtab--selected {
+:is(#historical-tabs, #model-tabs, #forecast-tabs) .model-subtab--selected {
     color: #087f8c;
     background: #ffffff;
     border-top: 0;
@@ -169,7 +173,7 @@ button.prep-start:disabled { cursor: not-allowed; }
 }
 
 @media (max-width: 480px) {
-    :is(#model-tabs, #forecast-tabs) .model-subtab { font-size: 11px; padding-inline: 1px; }
+    :is(#historical-tabs, #model-tabs, #forecast-tabs) .model-subtab { font-size: 11px; padding-inline: 1px; }
     #main-tabs .tab { padding-inline: 4px; }
 }
 

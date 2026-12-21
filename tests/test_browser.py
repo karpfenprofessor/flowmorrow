@@ -60,6 +60,24 @@ class BrowserTests(unittest.TestCase):
                     model = page.locator("#main-tabs .tab").filter(has_text="Model")
                     for width in (1440, 390):
                         page.set_viewport_size({"width": width, "height": 900})
+                        historical = page.locator("#main-tabs .tab").filter(
+                            has_text="Historical Measurements")
+                        historical.click()
+                        submenu = page.locator("#historical-tabs")
+                        expect(submenu).to_be_visible()
+                        for dimension in ("x", "width"):
+                            self.assertAlmostEqual(submenu.bounding_box()[dimension],
+                                                   historical.bounding_box()[dimension], delta=1)
+                        daily_tab = submenu.locator(".tab").filter(has_text="Daily")
+                        expect(daily_tab).to_have_class(re.compile(r"\bmodel-subtab--selected\b"))
+                        expect(page.locator("#sync-stations-table")).to_be_visible()
+                        hourly_tab = submenu.locator(".tab").filter(has_text="Hourly")
+                        hourly_tab.click()
+                        expect(hourly_tab).to_have_class(re.compile(r"\bmodel-subtab--selected\b"))
+                        expect(page.locator("#sync-stations-table")).to_have_count(0)
+                        expect(page.locator(".content-grid")).to_have_count(0)
+                        daily_tab.click()
+                        expect(page.locator("#sync-stations-table")).to_be_visible()
                         forecast = page.locator("#main-tabs .tab").filter(has_text="Forecast")
                         forecast.click()
                         weather = page.locator("#forecast-tabs .tab")

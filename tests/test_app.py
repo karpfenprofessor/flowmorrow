@@ -147,7 +147,7 @@ class AppLayoutTests(unittest.TestCase):
         reload_button = find(app.layout, "refresh-stations")
         self.assertEqual(reload_button.children, "Reload Available Stations in Catchment Area")
         tabs = find(app.layout, "main-tabs")
-        main = tabs.children[0].children[0]
+        main = find(app.layout, "historical-tabs").children[0].children[0]
         self.assertEqual(main.children[0].children[1].id, "refresh-stations")
         log_panel = find(main.children[0], "discovery-log-panel")
         self.assertFalse(log_panel.open)
@@ -163,6 +163,28 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(tabs.children[2].label, "Forecast")
         self.assertEqual(tabs.children[2].value, "forecast")
         self.assertEqual(find(tabs.children[2], "forecast-tabs").children[0].label, "Weather")
+
+    def test_historical_menu_has_daily_and_empty_hourly(self):
+        app = self.app()
+        historical = find(app.layout, "main-tabs").children[0]
+        self.assertEqual(historical.value, "historical")
+        (subtabs,) = historical.children
+        self.assertEqual(subtabs.id, "historical-tabs")
+        self.assertEqual(subtabs.parent_className, "model-subtabs")
+        self.assertEqual(subtabs.value, "daily")
+        self.assertEqual(subtabs.mobile_breakpoint, 0)
+        self.assertEqual([(tab.label, tab.value) for tab in subtabs.children],
+                         [("Daily", "daily"), ("Hourly", "hourly")])
+        self.assertEqual(subtabs.children[1].children, [])
+        for tab in subtabs.children:
+            self.assertEqual(tab.className, "model-subtab")
+            self.assertEqual(tab.selected_className, "model-subtab--selected")
+        daily = subtabs.children[0]
+        for component_id in ("refresh-stations", "discovery-log-panel", "sync-button",
+                             "sync-stations-table", "weather-stations-table", "sync-log-panel",
+                             "station-map", "parameter-selector", "chart-dates",
+                             "discharge-chart", "sync-history-panel"):
+            self.assertIsNotNone(find(daily, component_id))
 
     def test_model_menu_has_preparation_and_empty_training(self):
         app = self.app()
@@ -243,7 +265,7 @@ class AppLayoutTests(unittest.TestCase):
 
     def test_station_selection_help_is_one_paragraph(self):
         app = self.app()
-        main = find(app.layout, "main-tabs").children[0].children[0]
+        main = find(app.layout, "historical-tabs").children[0].children[0]
         station_panel = main.children[1]
         paragraphs = [child for child in station_panel.children if child.__class__.__name__ == "P"]
         self.assertEqual(len(paragraphs), 1)
@@ -272,7 +294,7 @@ class AppLayoutTests(unittest.TestCase):
 
     def test_map_legend_always_explains_selected_types_and_shared_unselected_style(self):
         app = self.app()
-        main = find(app.layout, "main-tabs").children[0].children[0]
+        main = find(app.layout, "historical-tabs").children[0].children[0]
         map_panel = next(panel for panel in main.children
                          if find(panel, "station-map") is not None)
         legend = next(child for child in map_panel.children

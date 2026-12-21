@@ -105,138 +105,145 @@ def create_app(database=None, sync_manager=None) -> Dash:
         ], className="app-header"),
         dcc.Tabs(id="main-tabs", value="historical", mobile_breakpoint=0, children=[
             dcc.Tab(label="Historical Measurements", value="historical", children=[
-                html.Main([
-                    html.Section([
-                        html.P([
-                            "Find eHYD water stations and GeoSphere weather stations in the selected "
-                            "catchment, including tributaries, and list their measurements. This does not download "
-                            "measurements. All stations start unchecked.",
-                            html.Br(),
-                            html.Strong("Reload rebuilds this catchment's station links: "),
-                            "after confirmation, discovered memberships, selections and discovery logs "
-                            "are reset. Shared stations, measurements, raw archives and sync history are retained. "
-                            "Manual memberships are retained. Failed discovery can be retried with Reload.",
-                        ], className="reload-description"),
-                        html.Button("Reload Available Stations in Catchment Area",
-                                    id="refresh-stations", n_clicks=0, className="reload-button"),
-                        html.Details([
-                            html.Summary("Discovery log"),
-                            html.Div(id="discovery-status", hidden=True),
-                            html.Pre(id="discovery-log", children="",
-                                     role="log", **{"aria-live": "polite"}),
-                        ], id="discovery-log-panel", className="log-panel",
-                            open=False, hidden=True, key="no-discovery"),
-                    ], className="panel station-panel reload-panel"),
-                    html.Section([
-                        html.H2("Water Stations in the Catchment Area"),
-                        html.P("Check stations to include them in data downloads and the chart. "
-                                "All new stations start unchecked. Your selections are saved automatically; "
-                                "checking a station does not start a download. Unchecking removes it from "
-                                "the chart and future downloads but keeps its stored data. "
-                                "Only active, catalogue-available stations are listed. "
-                                "Wait for discovery or a data download to finish before changing selections.",
-                                className="reload-description"),
-                        html.Div([
-                            html.Button("Check for New Station Data", id="sync-button", n_clicks=0),
-                        ], className="button-row"),
-                        html.Div([
-                            html.P([
-                                html.Strong("Check for New Station Data: "),
-                                "download available measurements for checked stations. The first check "
-                                "imports their available history; later checks add new measurements and "
-                                "update revised values while retaining dates absent from later downloads. "
-                                "Shared station data is updated through either river. "
-                                "This does not search for additional stations.",
-                            ]),
-                        ], className="action-help"),
-                        html.Div(id="action-status", role="status"),
-                        html.Div(id="selection-status", role="status"),
-                        station_table_layout(),
-                        html.Br(),
-                        html.H2("Weather Stations in the Catchment Area"),
-                        html.Div(
-                            "GeoSphere Austria daily histories. Use the same download button for checked "
-                            "stations in either table. Combined histories and their component records are "
-                            "listed separately; choose one representation, not both. Available measurements "
-                            "are supported parameters, not a guarantee of readings at every station. "
-                            "Historical station locations can differ from a combined history's location.",
-                            className="reload-description"),
-                        html.Div(id="weather-selection-status", role="status"),
-                        station_table_layout(weather=True),
-                        html.Details([
-                            html.Summary("Sync log"),
-                            html.Pre([
-                                html.Span(id="sync-status", role="status"),
-                                "\n",
-                                html.Span(id="sync-details"),
-                            ], className="log-output", role="log", **{"aria-live": "polite"}),
-                        ], id="sync-log-panel", className="log-panel", open=False, key="no-sync"),
-                    ], className="panel station-panel"),
-                    html.Section([
-                        html.H2("Station map"),
-                        html.P("Selected water stations are blue; selected weather stations are purple. "
-                                "Stations not selected are smaller grey circles. "
-                                "Colours do not indicate station health or data availability. "
-                                "Change selections in the tables above.",
-                                className="muted"),
-                        html.Ul([
-                            html.Li([
-                                 html.Span(className="station-map-symbol",
-                                           style={"backgroundColor": color,
-                                                  "width": f"{size}px", "height": f"{size}px"},
-                                          **{"aria-hidden": "true"}),
-                                label,
-                            ])
-                             for label, color, size in (
-                                 ("Water · selected", COLORS["water"], SELECTED_MARKER_SIZE),
-                                 ("Weather · selected", COLORS["weather"], SELECTED_MARKER_SIZE),
-                                 ("Not selected · either type", UNSELECTED_COLOR, UNSELECTED_MARKER_SIZE),
-                            )
-                        ], className="station-map-legend", **{"aria-label": "Station map legend"}),
-                        dcc.Graph(id="station-map", figure=station_map([], [])),
-                        html.P("Station data: eHYD / BMLUK; GeoSphere Austria (CC BY 4.0). Catchment: NGP 2021, "
-                               "BMLUK / Umweltbundesamt (CC BY 4.0). "
-                               "Map data: © OpenStreetMap contributors, SRTM. "
-                               "Map style: © OpenTopoMap (CC-BY-SA 3.0).",
-                               className="muted attribution"),
-                    ], className="panel"),
-                    html.Section([
-                        html.H2("Chart viewer"),
-                        html.P("Choose a measurement and date range to view stored data for checked "
-                               "stations. If no measurements appear, check the station selections and "
-                               "date range, then use Check for New Station Data to download measurements.",
-                               className="muted"),
-                        html.Div([
-                            html.Div([
-                                html.Label("Measurement", htmlFor="parameter-selector"),
-                                dcc.Dropdown(id="parameter-selector", value="discharge",
-                                             clearable=False, options=[
-                                                 {"label": title, "value": key}
-                                                 for key, (title, _) in PARAMETERS.items()
-                                             ]),
-                            ]),
-                            html.Div([
-                                html.Label("Date range (inclusive)"),
-                                dcc.DatePickerRange(id="chart-dates", start_date=start,
-                                                    end_date=end, display_format="YYYY-MM-DD"),
-                            ]),
-                        ], className="chart-controls"),
-                        html.P(id="coverage-label", className="muted"),
-                        dcc.Graph(id="discharge-chart", figure=chart([], "discharge", start, end)),
-                        html.P("Monthly temperature is labelled monthly. Gaps indicate missing "
-                               "measurements and are not filled. Historical water levels may use "
-                               "different reference elevations, so values across those changes "
-                                "may not be directly comparable. Weather dates use provider observation "
-                                "windows, which vary by parameter (not necessarily midnight to midnight). "
-                                "Quality flags and original values are retained; readings are not "
-                                "filtered by quality. No-precipitation/no-snow codes are plotted as zero.",
-                               className="muted"),
-                    ], className="panel"),
-                    html.Details([
-                        html.Summary("Sync history", id="sync-history-summary"),
-                        html.Div(id="sync-history"),
-                    ], id="sync-history-panel", className="panel history-panel", open=False),
-                ], className="content-grid"),
+                dcc.Tabs(id="historical-tabs", value="daily", mobile_breakpoint=0,
+                         parent_className="model-subtabs", children=[
+                    dcc.Tab(label="Daily", value="daily", children=[
+                        html.Main([
+                            html.Section([
+                                html.P([
+                                    "Find eHYD water stations and GeoSphere weather stations in the selected "
+                                    "catchment, including tributaries, and list their measurements. This does not download "
+                                    "measurements. All stations start unchecked.",
+                                    html.Br(),
+                                    html.Strong("Reload rebuilds this catchment's station links: "),
+                                    "after confirmation, discovered memberships, selections and discovery logs "
+                                    "are reset. Shared stations, measurements, raw archives and sync history are retained. "
+                                    "Manual memberships are retained. Failed discovery can be retried with Reload.",
+                                ], className="reload-description"),
+                                html.Button("Reload Available Stations in Catchment Area",
+                                            id="refresh-stations", n_clicks=0, className="reload-button"),
+                                html.Details([
+                                    html.Summary("Discovery log"),
+                                    html.Div(id="discovery-status", hidden=True),
+                                    html.Pre(id="discovery-log", children="",
+                                             role="log", **{"aria-live": "polite"}),
+                                ], id="discovery-log-panel", className="log-panel",
+                                    open=False, hidden=True, key="no-discovery"),
+                            ], className="panel station-panel reload-panel"),
+                            html.Section([
+                                html.H2("Water Stations in the Catchment Area"),
+                                html.P("Check stations to include them in data downloads and the chart. "
+                                        "All new stations start unchecked. Your selections are saved automatically; "
+                                        "checking a station does not start a download. Unchecking removes it from "
+                                        "the chart and future downloads but keeps its stored data. "
+                                        "Only active, catalogue-available stations are listed. "
+                                        "Wait for discovery or a data download to finish before changing selections.",
+                                        className="reload-description"),
+                                html.Div([
+                                    html.Button("Check for New Station Data", id="sync-button", n_clicks=0),
+                                ], className="button-row"),
+                                html.Div([
+                                    html.P([
+                                        html.Strong("Check for New Station Data: "),
+                                        "download available measurements for checked stations. The first check "
+                                        "imports their available history; later checks add new measurements and "
+                                        "update revised values while retaining dates absent from later downloads. "
+                                        "Shared station data is updated through either river. "
+                                        "This does not search for additional stations.",
+                                    ]),
+                                ], className="action-help"),
+                                html.Div(id="action-status", role="status"),
+                                html.Div(id="selection-status", role="status"),
+                                station_table_layout(),
+                                html.Br(),
+                                html.H2("Weather Stations in the Catchment Area"),
+                                html.Div(
+                                    "GeoSphere Austria daily histories. Use the same download button for checked "
+                                    "stations in either table. Combined histories and their component records are "
+                                    "listed separately; choose one representation, not both. Available measurements "
+                                    "are supported parameters, not a guarantee of readings at every station. "
+                                    "Historical station locations can differ from a combined history's location.",
+                                    className="reload-description"),
+                                html.Div(id="weather-selection-status", role="status"),
+                                station_table_layout(weather=True),
+                                html.Details([
+                                    html.Summary("Sync log"),
+                                    html.Pre([
+                                        html.Span(id="sync-status", role="status"),
+                                        "\n",
+                                        html.Span(id="sync-details"),
+                                    ], className="log-output", role="log", **{"aria-live": "polite"}),
+                                ], id="sync-log-panel", className="log-panel", open=False, key="no-sync"),
+                            ], className="panel station-panel"),
+                            html.Section([
+                                html.H2("Station map"),
+                                html.P("Selected water stations are blue; selected weather stations are purple. "
+                                        "Stations not selected are smaller grey circles. "
+                                        "Colours do not indicate station health or data availability. "
+                                        "Change selections in the tables above.",
+                                        className="muted"),
+                                html.Ul([
+                                    html.Li([
+                                         html.Span(className="station-map-symbol",
+                                                   style={"backgroundColor": color,
+                                                          "width": f"{size}px", "height": f"{size}px"},
+                                                  **{"aria-hidden": "true"}),
+                                        label,
+                                    ])
+                                     for label, color, size in (
+                                         ("Water · selected", COLORS["water"], SELECTED_MARKER_SIZE),
+                                         ("Weather · selected", COLORS["weather"], SELECTED_MARKER_SIZE),
+                                         ("Not selected · either type", UNSELECTED_COLOR, UNSELECTED_MARKER_SIZE),
+                                    )
+                                ], className="station-map-legend", **{"aria-label": "Station map legend"}),
+                                dcc.Graph(id="station-map", figure=station_map([], [])),
+                                html.P("Station data: eHYD / BMLUK; GeoSphere Austria (CC BY 4.0). Catchment: NGP 2021, "
+                                       "BMLUK / Umweltbundesamt (CC BY 4.0). "
+                                       "Map data: © OpenStreetMap contributors, SRTM. "
+                                       "Map style: © OpenTopoMap (CC-BY-SA 3.0).",
+                                       className="muted attribution"),
+                            ], className="panel"),
+                            html.Section([
+                                html.H2("Chart viewer"),
+                                html.P("Choose a measurement and date range to view stored data for checked "
+                                       "stations. If no measurements appear, check the station selections and "
+                                       "date range, then use Check for New Station Data to download measurements.",
+                                       className="muted"),
+                                html.Div([
+                                    html.Div([
+                                        html.Label("Measurement", htmlFor="parameter-selector"),
+                                        dcc.Dropdown(id="parameter-selector", value="discharge",
+                                                     clearable=False, options=[
+                                                         {"label": title, "value": key}
+                                                         for key, (title, _) in PARAMETERS.items()
+                                                     ]),
+                                    ]),
+                                    html.Div([
+                                        html.Label("Date range (inclusive)"),
+                                        dcc.DatePickerRange(id="chart-dates", start_date=start,
+                                                            end_date=end, display_format="YYYY-MM-DD"),
+                                    ]),
+                                ], className="chart-controls"),
+                                html.P(id="coverage-label", className="muted"),
+                                dcc.Graph(id="discharge-chart", figure=chart([], "discharge", start, end)),
+                                html.P("Monthly temperature is labelled monthly. Gaps indicate missing "
+                                       "measurements and are not filled. Historical water levels may use "
+                                       "different reference elevations, so values across those changes "
+                                        "may not be directly comparable. Weather dates use provider observation "
+                                        "windows, which vary by parameter (not necessarily midnight to midnight). "
+                                        "Quality flags and original values are retained; readings are not "
+                                        "filtered by quality. No-precipitation/no-snow codes are plotted as zero.",
+                                       className="muted"),
+                            ], className="panel"),
+                            html.Details([
+                                html.Summary("Sync history", id="sync-history-summary"),
+                                html.Div(id="sync-history"),
+                            ], id="sync-history-panel", className="panel history-panel", open=False),
+                        ], className="content-grid"),
+                    ], className="model-subtab", selected_className="model-subtab--selected"),
+                    dcc.Tab(label="Hourly", value="hourly", children=[],
+                            className="model-subtab", selected_className="model-subtab--selected"),
+                ]),
             ]),
             dcc.Tab(label="Model", value="model", children=[
                 dcc.Tabs(id="model-tabs", value="preparation", mobile_breakpoint=0,
