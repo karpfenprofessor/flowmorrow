@@ -2,7 +2,7 @@
 
 import os
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +16,64 @@ from test_weather import FakeWeatherClient
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
                      "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
 class WeatherBrowserTests(unittest.TestCase):
+    def test_forecast_sync_finishes_for_original_river_after_switch(self):
+        from playwright.sync_api import sync_playwright, expect
+        from werkzeug.serving import make_server
+        from datetime import UTC, datetime
+
+        started, finish = Event(), Event()
+        calls = []
+
+        def delayed_sync(database, river):
+            calls.append(river)
+            started.set()
+            finish.wait(timeout=20)
+            stamp = datetime(2026, 12, 21, tzinfo=UTC)
+            database.replace_weather_forecast(river, stamp, [("geosphere:1", stamp, 2, 4)])
+
+        with TemporaryDirectory() as directory, patch("flowmorrow.app.weather.sync_forecast", delayed_sync):
+            db = Database(directory)
+            manager = SyncManager(db, FakeWeatherClient)
+            app = create_app(db, manager)
+            server = make_server("127.0.0.1", 0, app.server, threaded=True)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(
+                        channel=os.environ.get("FLOWMORROW_BROWSER_CHANNEL", "chrome"))
+                    page = browser.new_page()
+                    page.route("**/*", lambda route: route.continue_()
+                               if route.request.url.startswith("http://127.0.0.1:") else route.abort())
+                    page.goto(f"http://127.0.0.1:{server.server_port}")
+                    checkbox = page.locator("#weather-stations-table tr").filter(
+                        has_text="Weather 1").get_by_role("checkbox")
+                    checkbox.check(timeout=20000)
+                    expect(page.locator("#sync-button")).to_be_enabled()
+                    page.get_by_text("Forecast", exact=True).click()
+                    expect(page.locator("#forecast-cards")).to_contain_text("No saved forecast")
+                    self.assertEqual(calls, [])
+                    page.locator("#forecast-sync").click()
+                    expect(page.locator("#forecast-sync")).to_be_disabled()
+                    river = page.locator("#river-selector input")
+                    river.fill("Isel")
+                    river.press("Enter")
+                    expect(page.locator("#forecast-cards")).to_contain_text("Select weather stations")
+                    self.assertTrue(started.is_set())
+                    finish.set()
+                    expect(page.locator("#forecast-action")).to_be_enabled()
+                    expect(page.locator("#forecast-freshness")).to_contain_text("No saved forecast")
+                    river.fill("Gail")
+                    river.press("Enter")
+                    expect(page.locator("#forecast-cards .js-plotly-plot")).to_be_visible()
+                    self.assertEqual(calls, ["gail"])
+                    browser.close()
+            finally:
+                finish.set()
+                server.shutdown()
+                thread.join(timeout=10)
+                db.close()
+
     def test_weather_and_water_selection_download_chart_and_river_switch(self):
         from playwright.sync_api import sync_playwright, expect
         from werkzeug.serving import make_server

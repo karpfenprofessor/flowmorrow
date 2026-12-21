@@ -65,6 +65,17 @@ stations for the right. Filter by date or zoom into the plot; **Reset filter**
 restores the full saved range. The snapshot survives restarts and later
 source-data revisions until you prepare again.
 
+## Weather forecast
+
+In **Forecast → Weather**, click **Sync weather forecast** to fetch hourly
+precipitation (including snow as water equivalent) and 2 m air temperature for
+the current river’s checked weather stations. Each card shows the nearest
+[GeoSphere Austria forecast grid point](https://data.hub.geosphere.at/dataset/nwp-v2-1h-1km)
+for that station, with local Austrian times and up to 60 hours per model run.
+Opening the tab or changing rivers only reads DuckDB. A successful sync replaces
+that river’s previous forecast; a failed sync keeps it. The model run and last
+successful sync times are shown above the cards.
+
 ## Local storage
 
 `data/flowmorrow.duckdb` holds normalized measurements and prepared datasets.

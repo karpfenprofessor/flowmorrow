@@ -156,13 +156,13 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNotNone(find(log_panel, "discovery-log"))
         self.assertIsNotNone(find(log_panel, "discovery-status"))
         self.assertIsNone(find(app.layout, "chart-dates").end_date)
-        self.assertEqual(len(app.callback_map), 16)
+        self.assertEqual(len(app.callback_map), 18)
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
         tabs = find(app.layout, "main-tabs")
         self.assertEqual(tabs.children[0].label, "Historical Measurements")
         self.assertEqual(tabs.children[2].label, "Forecast")
         self.assertEqual(tabs.children[2].value, "forecast")
-        self.assertEqual(tabs.children[2].children, [])
+        self.assertEqual(find(tabs.children[2], "forecast-tabs").children[0].label, "Weather")
 
     def test_model_menu_has_preparation_and_empty_training(self):
         app = self.app()

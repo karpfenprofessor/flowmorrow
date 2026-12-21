@@ -75,6 +75,14 @@ class Database:
                 first_day DATE, last_day DATE, measurement_count INTEGER,
                 day_count INTEGER, row_count BIGINT, missing_count BIGINT
             );
+            CREATE TABLE IF NOT EXISTS weather_forecast_runs (
+                river_id VARCHAR PRIMARY KEY, model_run TIMESTAMPTZ, synced_at TIMESTAMPTZ
+            );
+            CREATE TABLE IF NOT EXISTS weather_forecast_hours (
+                river_id VARCHAR, station_id VARCHAR, valid_at TIMESTAMPTZ,
+                precipitation DOUBLE, temperature DOUBLE,
+                PRIMARY KEY (river_id, station_id, valid_at)
+            );
             CREATE TABLE IF NOT EXISTS prepared_measurements (
                 river_id VARCHAR, series_id VARCHAR, station_id VARCHAR, station_name VARCHAR,
                 parameter VARCHAR, unit VARCHAR, frequency VARCHAR, kind VARCHAR,
@@ -470,6 +478,31 @@ class Database:
             SELECT s.* FROM stations s JOIN river_stations rs ON rs.station_id=s.id
             WHERE rs.river_id=? AND rs.sync_enabled AND s.catalog_available ORDER BY s.id
         """, [river])
+
+    def replace_weather_forecast(self, river, run, rows):
+        frame = pd.DataFrame(rows, columns=["station_id", "valid_at", "precipitation", "temperature"])
+        with self.transaction() as con:
+            con.execute("DELETE FROM weather_forecast_hours WHERE river_id=?", [river])
+            con.execute("INSERT INTO weather_forecast_hours SELECT ?, * FROM frame", [river])
+            con.execute("INSERT OR REPLACE INTO weather_forecast_runs VALUES (?, ?, now())",
+                        [river, run])
+
+    def weather_forecast(self, river):
+        with self.lock:
+            runs = self.query("""
+                SELECT timezone('UTC', model_run) AS model_run, timezone('UTC', synced_at) AS synced_at
+                FROM weather_forecast_runs WHERE river_id=?
+            """, [river])
+            hours = self.query("""
+                SELECT station_id, timezone('UTC', valid_at) AS valid_at, precipitation, temperature
+                FROM weather_forecast_hours WHERE river_id=? ORDER BY station_id, valid_at
+            """, [river])
+        for row in runs:
+            for key in ("model_run", "synced_at"):
+                row[key] = row[key].replace(tzinfo=timezone.utc)
+        for row in hours:
+            row["valid_at"] = row["valid_at"].replace(tzinfo=timezone.utc)
+        return runs[0] if runs else None, hours
 
     def enabled_ids(self, river="gail"):
         get_river(river)

@@ -8,6 +8,7 @@ from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_upda
 
 from flowmorrow import __version__
 from flowmorrow.app.history import duration, history_view
+from flowmorrow.app import weather
 from flowmorrow.app.preparation import (
     layout as preparation_layout, register_callbacks as register_preparation_callbacks,
 )
@@ -246,9 +247,16 @@ def create_app(database=None, sync_manager=None) -> Dash:
                             className="model-subtab", selected_className="model-subtab--selected"),
                 ]),
             ]),
-            dcc.Tab(label="Forecast", value="forecast", children=[]),
+            dcc.Tab(label="Forecast", value="forecast", children=[
+                dcc.Tabs(id="forecast-tabs", value="weather", mobile_breakpoint=0,
+                         parent_className="model-subtabs", children=[
+                    dcc.Tab(label="Weather", value="weather", children=weather.layout(),
+                            className="model-subtab", selected_className="model-subtab--selected"),
+                ]),
+            ]),
         ]),
         dcc.Store(id="sync-request"),
+        dcc.Store(id="forecast-result"),
         dcc.Store(id="pending-action"),
         dcc.Store(id="discovery-log-run"),
         dcc.Store(id="stations-data", data=[]),
@@ -538,6 +546,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         return chart(rows, parameter, start, end), label
 
     register_preparation_callbacks(app, database)
+    weather.register_callbacks(app, database)
     return app
 
 

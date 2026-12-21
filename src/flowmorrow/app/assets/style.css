@@ -24,7 +24,7 @@ body {
     width: 100%;
 }
 
-#model-tabs {
+#model-tabs, #forecast-tabs {
     width: calc(100% / 3);
     margin: 0 auto;
 }
@@ -138,7 +138,7 @@ button.prep-start:disabled { cursor: not-allowed; }
     #preparation-progress::-webkit-progress-value { transition: none; }
 }
 
-#model-tabs .model-subtab {
+:is(#model-tabs, #forecast-tabs) .model-subtab {
     min-width: 0;
     padding: 4px 4px;
     font-size: 13px;
@@ -146,7 +146,7 @@ button.prep-start:disabled { cursor: not-allowed; }
     border-top: 0;
 }
 
-#model-tabs .model-subtab--selected {
+:is(#model-tabs, #forecast-tabs) .model-subtab--selected {
     color: #087f8c;
     background: #ffffff;
     border-top: 0;
@@ -155,7 +155,7 @@ button.prep-start:disabled { cursor: not-allowed; }
 }
 
 @media (max-width: 480px) {
-    #model-tabs .model-subtab { font-size: 11px; padding-inline: 1px; }
+    :is(#model-tabs, #forecast-tabs) .model-subtab { font-size: 11px; padding-inline: 1px; }
     #main-tabs .tab { padding-inline: 4px; }
 }
 
@@ -397,3 +397,7 @@ summary { cursor: pointer; margin: 20px 0 12px; }
 @media (min-width: 1200px) {
     .content-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
 }
+.forecast-action { border: 0; padding: 0; margin: 0; }
+.forecast-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; margin-top: 20px; }
+.forecast-card { min-width: 0; }
+.forecast-card h3 { margin-top: 0; }
