@@ -79,7 +79,10 @@ def item_row(item):
     downloaded = bool(item["series_id"])
     return html.Tr([
         html.Td([html.Strong(item.get("station_name") or item["station_id"]),
-                 html.Div(f"HZB {item['station_id']}", className="muted")]),
+                 html.Div(
+                     f"GeoSphere {item['station_id'].split(':')[-1]}"
+                     if item["station_id"].startswith("geosphere:") else f"HZB {item['station_id']}",
+                     className="muted")]),
         html.Td(measurement(item)),
         html.Td(badge(item["status"])),
         html.Td([timestamp(item["started_at"]),

@@ -13,28 +13,42 @@ PARAMETERS = {
     "discharge": ("Daily mean discharge", "m³/s"),
     "water_level": ("Daily mean water level", "cm"),
     "water_temperature": ("Mean water temperature", "°C"),
+    "precipitation": ("Daily precipitation", "mm"),
+    "air_temperature": ("Daily mean air temperature", "°C"),
+    "air_temperature_min": ("Daily minimum air temperature", "°C"),
+    "air_temperature_max": ("Daily maximum air temperature", "°C"),
+    "snow_depth": ("Snow depth (automatic)", "cm"),
+    "fresh_snow": ("Fresh snow (manual)", "cm"),
 }
-COLORS = {"selected": "#238636", "excluded": "#c24132"}
+COLORS = {
+    "water": {"selected": "#2563eb", "excluded": "#9ca3af"},
+    "weather": {"selected": "#eab308", "excluded": "#dc2626"},
+}
 
 
 def station_map(stations, selected, river="gail"):
     config = get_river(river)
     fig = go.Figure()
-    for status, color in COLORS.items():
-        group = [s for s in stations
-                  if ("selected" if s["id"] in selected else "excluded") == status]
+    for kind, status, color in [
+        (kind, status, color) for kind, statuses in COLORS.items() for status, color in statuses.items()
+    ]:
+        group = [s for s in stations if s.get("kind", "water") == kind
+                 and ("selected" if s["id"] in selected else "excluded") == status]
         if not group:
             continue
         fig.add_trace(go.Scattermap(
             lon=[s["lon"] for s in group], lat=[s["lat"] for s in group],
-            mode="markers", name=status.capitalize(),
+            mode="markers", name=f"{kind.capitalize()} · {status}",
             customdata=[s["id"] for s in group],
-            marker={"color": color, "size": 11},
+            marker={"color": color, "size": 16 if kind == "weather" else 11},
             text=[
-                f"{s['name']} · {s['watercourse']}<br>HZB {s['id']}"
-                f"{' · closed' if s['closed'] else ''}<br>"
-                f"Discharge: {s['first_discharge'] or '—'} → {s['last_discharge'] or '—'}"
-                f"<br>Selection: {'selected' if s['id'] in selected else 'excluded'}"
+                (f"{s['name']} · Weather<br>GeoSphere {s['id'].split(':')[-1]}"
+                 if kind == "weather" else
+                 f"{s['name']} · {s['watercourse']}<br>HZB {s['id']}")
+                + f"{' · closed' if s['closed'] else ''}<br>"
+                + (f"Measurements: {s.get('measurements') or 'not verified'}" if kind == "weather" else
+                   f"Discharge: {s['first_discharge'] or '—'} → {s['last_discharge'] or '—'}")
+                + f"<br>Selection: {'selected' if s['id'] in selected else 'excluded'}"
                 f"<br>Status: {s['status']}" for s in group
             ],
             hovertemplate="%{text}<extra></extra>",
@@ -61,7 +75,9 @@ def chart(rows, parameter, start, end):
         fig.add_trace(go.Scatter(
             x=[s[0] for s in samples], y=[s[1] for s in samples],
             mode="lines+markers" if meta["frequency"] == "monthly" else "lines",
-            name=f"{meta['name']} · {meta['watercourse']} ({meta['frequency']})",
+            name=f"{meta['name']}"
+                 + (f" · {meta['watercourse']}" if meta["watercourse"] else " · Weather")
+                 + f" ({meta['frequency']})",
             connectgaps=False,
             hovertemplate="%{x|%Y-%m-%d}<br>%{y} " + meta["unit"] + "<extra>%{fullData.name}</extra>",
         ))

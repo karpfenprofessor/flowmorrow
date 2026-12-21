@@ -220,7 +220,7 @@ class StorageSyncTests(unittest.TestCase):
         parsed = parse_csv(csv_body(), "1", "m³/s")
         with patch.object(self.db, "connection", wraps=self.db.connection) as con:
             def execute(sql, params=None):
-                if "INSERT INTO observations SELECT" in sql:
+                if "INSERT INTO observations" in sql:
                     raise ValueError("simulated write error")
                 return self.db_connection.execute(sql, params or [])
             self.db_connection = self.db.connection._mock_wraps
@@ -410,12 +410,12 @@ class StorageSyncTests(unittest.TestCase):
             self.manager.reload_stations("other", background=False)
         self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
 
-    def test_selected_markers_are_green_regardless_of_sync_status(self):
+    def test_selected_water_markers_are_blue_regardless_of_sync_status(self):
         self.db.execute("UPDATE stations SET status='failed'")
         figure = station_map(self.db.stations(), ["1", "2"])
         self.assertEqual(len(figure.data), 1)
-        self.assertEqual(figure.data[0].name, "Selected")
-        self.assertEqual(figure.data[0].marker.color, "#238636")
+        self.assertEqual(figure.data[0].name, "Water · selected")
+        self.assertEqual(figure.data[0].marker.color, "#2563eb")
         self.assertEqual(figure.layout.clickmode, "none")
 
     def test_sync_preserves_unrelated_csv_files(self):
@@ -447,12 +447,12 @@ class StorageSyncTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.assertEqual(self.db.enabled_ids(), ["1"])
 
-    def test_excluded_stations_are_red_even_when_officially_active(self):
+    def test_excluded_water_stations_are_grey_even_when_officially_active(self):
         self.manager.apply_selection([])
         figure = station_map(self.db.stations(), [])
         self.assertEqual(len(figure.data), 1)
-        self.assertEqual(figure.data[0].name, "Excluded")
-        self.assertEqual(figure.data[0].marker.color, "#c24132")
+        self.assertEqual(figure.data[0].name, "Water · excluded")
+        self.assertEqual(figure.data[0].marker.color, "#9ca3af")
         self.assertEqual(len(figure.data[0].lat), 2)
 
 

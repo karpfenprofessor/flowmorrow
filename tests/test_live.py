@@ -6,6 +6,7 @@ import unittest
 
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
+from flowmorrow.providers.ehyd import EhydClient
 
 
 @unittest.skipUnless(os.environ.get("FLOWMORROW_LIVE_TESTS") == "1",
@@ -15,7 +16,7 @@ class LiveEhydTests(unittest.TestCase):
         with TemporaryDirectory(prefix="flowmorrow-live-", dir=os.environ.get("TEMP")) as directory:
             db = Database(directory)
             try:
-                manager = SyncManager(db)
+                manager = SyncManager(db, EhydClient)
                 manager.discover_now()
                 self.assertEqual(db.enabled_ids(), [])
                 manager.apply_selection([s["id"] for s in db.stations()])

@@ -64,10 +64,17 @@ class Database:
         """)
         # Additive migration for databases created before user-controlled syncing.
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS catalog_available BOOLEAN DEFAULT true")
+        self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS kind VARCHAR DEFAULT 'water'")
+        self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS provider VARCHAR DEFAULT 'ehyd'")
+        self.connection.execute("ALTER TABLE observations ADD COLUMN IF NOT EXISTS quality_flag VARCHAR")
+        self.connection.execute("ALTER TABLE observations ADD COLUMN IF NOT EXISTS source_value DOUBLE")
+        self.connection.execute("ALTER TABLE discovery_runs ADD COLUMN IF NOT EXISTS catalog_version INTEGER DEFAULT 1")
         self._migrate_rivers()
         # Keep each download's date range, rather than borrowing current stored coverage.
         self.connection.execute("ALTER TABLE sync_items ADD COLUMN IF NOT EXISTS first_day DATE")
         self.connection.execute("ALTER TABLE sync_items ADD COLUMN IF NOT EXISTS last_day DATE")
+        with self.transaction() as con:
+            self._purge_unavailable_stations(con)
         # A local process restart cannot resume its old worker.
         self.connection.execute("""
             UPDATE sync_runs SET status='interrupted', finished_at=?, message=?
@@ -144,32 +151,47 @@ class Database:
         with self.lock:
             self.connection.execute(sql, params or [])
 
-    def save_stations(self, stations, river="gail"):
+    def save_stations(self, stations, river="gail", kinds=None, unavailable_ids=()):
         get_river(river)
         with self.transaction() as con:
             ids = [s["id"] for s in stations]
-            if not ids:
+            if not ids and not kinds and not unavailable_ids:
                 raise ValueError("An empty discovery must not withdraw stored stations")
+            for sid in unavailable_ids:
+                con.execute("UPDATE stations SET catalog_available=false WHERE id=?", [sid])
+            for s in stations:
+                if s.get("closed") or not s.get("catalog_available", True):
+                    con.execute("UPDATE stations SET catalog_available=false WHERE id=?", [s["id"]])
+            self._purge_unavailable_stations(con)
+            stations = [s for s in stations
+                        if not s.get("closed") and s.get("catalog_available", True)]
             # Reconcile membership, never global catalogue availability.
-            con.execute("UPDATE river_stations SET discovered=false WHERE river_id=?", [river])
+            scope = ""
+            params = [river]
+            if kinds:
+                scope = " AND station_id IN (SELECT id FROM stations WHERE kind IN (" + ",".join("?" for _ in kinds) + "))"
+                params.extend(kinds)
+            con.execute("UPDATE river_stations SET discovered=false WHERE river_id=?" + scope, params)
             for s in stations:
                 con.execute("""
                     INSERT INTO stations (id, name, watercourse, lon, lat, closed,
-                        metadata, discovered_at, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unsynced')
+                        metadata, discovered_at, status, kind, provider)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unsynced', ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         name=excluded.name, watercourse=excluded.watercourse,
                         lon=excluded.lon, lat=excluded.lat, closed=excluded.closed,
                         metadata=excluded.metadata,
-                        discovered_at=excluded.discovered_at, catalog_available=true
+                        discovered_at=excluded.discovered_at, catalog_available=true,
+                        kind=excluded.kind, provider=excluded.provider
                 """, [s["id"], s["name"], s["watercourse"], s["lon"], s["lat"],
-                      s["closed"], json.dumps(s["metadata"]), now()])
+                      s["closed"], json.dumps(s["metadata"]), now(),
+                      s.get("kind", "water"), s.get("provider", "ehyd")])
                 con.execute("""
                     INSERT INTO river_stations (river_id, station_id) VALUES (?, ?)
                     ON CONFLICT (river_id, station_id) DO UPDATE SET discovered=true
                 """, [river, s["id"]])
-            con.execute("DELETE FROM river_stations WHERE river_id=? AND NOT discovered AND NOT manual",
-                        [river])
+            con.execute("DELETE FROM river_stations WHERE river_id=? AND NOT discovered AND NOT manual" + scope,
+                        params)
 
     def save_series(self, station_id, series):
         with self.transaction() as con:
@@ -186,20 +208,27 @@ class Database:
     def import_values(self, series, parsed, run_id, archive_path, checksum):
         """Atomically merge new dates and corrections, retaining absent dates."""
         frame = pd.DataFrame(parsed.observations, columns=["day", "value"])
+        frame["quality_flag"] = [parsed.quality_flags.get(day) for day in frame["day"]]
+        frame["source_value"] = [parsed.source_values.get(day, value)
+                                 for day, value in parsed.observations]
         with self.transaction() as con:
             con.register("incoming", frame)
             try:
                 counts = con.execute("""
                     SELECT count(*) FILTER (WHERE o.series_id IS NULL),
                            count(*) FILTER (WHERE o.series_id IS NOT NULL
-                                           AND o.value IS DISTINCT FROM i.value)
+                                            AND (o.value IS DISTINCT FROM i.value
+                                                 OR o.quality_flag IS DISTINCT FROM i.quality_flag
+                                                 OR o.source_value IS DISTINCT FROM i.source_value))
                     FROM incoming i LEFT JOIN observations o
                     ON o.series_id=? AND o.day=i.day
                 """, [series["id"]]).fetchone()
                 con.execute("""
-                    INSERT INTO observations SELECT ?, day, value, ? FROM incoming
+                    INSERT INTO observations (series_id, day, value, last_sync, quality_flag, source_value)
+                    SELECT ?, day, value, ?, quality_flag, source_value FROM incoming
                     ON CONFLICT (series_id, day) DO UPDATE SET
-                        value=excluded.value, last_sync=excluded.last_sync
+                        value=excluded.value, last_sync=excluded.last_sync,
+                        quality_flag=excluded.quality_flag, source_value=excluded.source_value
                 """, [series["id"], run_id])
                 con.execute("""
                     UPDATE series SET metadata=?, archive_path=?, checksum=?,
@@ -268,6 +297,13 @@ class Database:
             JOIN river_stations rs ON rs.station_id=s.station_id
             WHERE rs.river_id=? AND s.parameter='discharge' AND o.value IS NOT NULL
         """, [river])[0]["day"]
+        if result is None:
+            result = self.query("""
+                SELECT max(o.day) AS day FROM observations o
+                JOIN series s ON o.series_id=s.id
+                JOIN river_stations rs ON rs.station_id=s.station_id
+                WHERE rs.river_id=? AND o.value IS NOT NULL
+            """, [river])[0]["day"]
         return ((result - timedelta(days=364)).isoformat(), result.isoformat()) if result else (None, None)
 
     def chart_series(self, station_ids, parameter, start, end, river="gail"):
@@ -307,7 +343,7 @@ class Database:
             WHERE river_id=? AND sync_enabled ORDER BY station_id
         """, [river])]
 
-    def apply_selection(self, station_ids, river="gail"):
+    def apply_selection(self, station_ids, river="gail", kind=None):
         get_river(river)
         selected = set(station_ids)
         with self.lock:
@@ -315,13 +351,41 @@ class Database:
                 "SELECT station_id FROM river_stations WHERE river_id=?", [river])}
             if not selected <= known:
                 raise ValueError("Selection contains unknown stations; refresh the table")
+            if kind is not None:
+                scoped = {s["id"] for s in self.query("""
+                    SELECT s.id FROM stations s JOIN river_stations rs ON rs.station_id=s.id
+                    WHERE rs.river_id=? AND s.kind=?
+                """, [river, kind])}
+                if not selected <= scoped:
+                    raise ValueError("Selection contains stations from the other table")
+                # Merge under the database lock so two tables cannot overwrite
+                # each other's selections using stale browser snapshots.
+                selected |= set(self.enabled_ids(river)) - scoped
+            weather = self.query("""
+                SELECT id, metadata FROM stations WHERE kind='weather'
+                AND id IN (SELECT station_id FROM river_stations WHERE river_id=?)
+            """, [river])
+            for station in weather:
+                group = json.loads(station["metadata"]).get("group_id")
+                if station["id"] in selected and group is not None and f"geosphere:{group}" in selected:
+                    raise ValueError("Choose either a combined weather history or its component stations, not both")
             deselected = set(self.enabled_ids(river)) - selected
             with self.transaction() as con:
                 con.execute("UPDATE river_stations SET sync_enabled=false WHERE river_id=?", [river])
                 for sid in selected:
                     con.execute("UPDATE river_stations SET sync_enabled=true WHERE river_id=? AND station_id=?",
-                                [river, sid])
+                        [river, sid])
             return len(deselected)
+
+    @staticmethod
+    def _purge_unavailable_stations(con):
+        """Closed/unavailable stations must not persist, including dependent data."""
+        inactive = "SELECT id FROM stations WHERE closed OR NOT catalog_available"
+        con.execute(f"DELETE FROM observations WHERE series_id IN "
+                    f"(SELECT id FROM series WHERE station_id IN ({inactive}))")
+        for table in ("series", "sync_items", "river_stations"):
+            con.execute(f"DELETE FROM {table} WHERE station_id IN ({inactive})")
+        con.execute(f"DELETE FROM stations WHERE id IN ({inactive})")
 
     def reset_catchment(self, river="gail"):
         """Rebuild discovered links; retain all shared records and manual links."""

@@ -7,15 +7,16 @@ from threading import Lock, Thread
 from uuid import uuid4
 
 from flowmorrow.formatting import measurement_label
-from flowmorrow.providers.ehyd import EhydClient, SERVICES, parse_csv
+from flowmorrow.providers.catchment import CatchmentClient, catalogue_url, parse_measurements
 from flowmorrow.storage.database import now
 from flowmorrow.rivers import get_river
 
 
 class SyncManager:
-    def __init__(self, database, client_factory=EhydClient):
+    def __init__(self, database, client_factory=CatchmentClient):
         self.database = database
         self.client_factory = client_factory
+        self.catalog_version = getattr(client_factory, "catalog_version", 1)
         self.guard = Lock()
 
     @property
@@ -39,15 +40,20 @@ class SyncManager:
             db = self.database
             if reset:
                 db.reset_catchment(river)
-            if automatic and (db.query("SELECT station_id FROM river_stations WHERE river_id=? LIMIT 1", [river])
-                              or db.query("SELECT id FROM discovery_runs WHERE river_id=? LIMIT 1", [river])):
+            if automatic and (
+                (self.catalog_version == 1 and db.query(
+                    "SELECT station_id FROM river_stations WHERE river_id=? LIMIT 1", [river]))
+                or db.query("SELECT id FROM discovery_runs WHERE river_id=? AND catalog_version>=? LIMIT 1",
+                            [river, self.catalog_version])
+            ):
                 self.guard.release()
                 return False
             run_id = uuid4().hex
             db.execute("""INSERT INTO discovery_runs
-                       (id, started_at, finished_at, status, message, river_id)
-                       VALUES (?, ?, NULL, 'running', ?, ?)""",
-                       [run_id, now(), f"Discovering {config.label} catchment stations…", river])
+                       (id, started_at, finished_at, status, message, river_id, catalog_version)
+                       VALUES (?, ?, NULL, 'running', ?, ?, ?)""",
+                       [run_id, now(), f"Discovering {config.label} catchment stations…", river,
+                        self.catalog_version])
             if reset:
                 db.log_discovery(run_id, "Reset discovered memberships, selections and discovery logs; shared data retained.")
             db.log_discovery(run_id, f"Querying available stations in the {config.label} catchment area…")
@@ -66,11 +72,18 @@ class SyncManager:
         try:
             client = self.client_factory()
             stations = client.discover(river)
-            db.save_stations(stations, river)
+            db.save_stations(stations, river, kinds=getattr(client, "discovered_kinds", None),
+                             unavailable_ids=getattr(client, "unavailable_station_ids", ()))
+            stations = [s for s in stations
+                        if not s.get("closed") and s.get("catalog_available", True)]
             db.log_discovery(run_id, f"Found {len(stations)} stations in the catchment area.")
-            errors = []
+            errors = list(getattr(client, "discovery_errors", []))
+            for error in errors:
+                db.log_discovery(run_id, error + "; previous memberships and selections retained.")
             for index, station in enumerate(stations, 1):
-                label = (f"{station['name']} (HZB {station['id']}, "
+                label = (f"{station['name']} (GeoSphere {station['id'].split(':')[-1]})"
+                         if station.get("kind") == "weather" else
+                         f"{station['name']} (HZB {station['id']}, "
                          f"{station.get('watercourse') or 'Unknown watercourse'})")
                 db.log_discovery(
                     run_id, f"Checking measurements {index}/{len(stations)}: {label}")
@@ -105,12 +118,12 @@ class SyncManager:
                 finally:
                     self.guard.release()
 
-    def apply_selection(self, station_ids, river="gail"):
+    def apply_selection(self, station_ids, river="gail", kind=None):
         get_river(river)
         if not self.guard.acquire(blocking=False):
             raise RuntimeError("Wait for the current discovery or sync to finish")
         try:
-            return self.database.apply_selection(station_ids, river)
+            return self.database.apply_selection(station_ids, river, kind=kind)
         finally:
             self.guard.release()
 
@@ -154,7 +167,7 @@ class SyncManager:
                     f"Station {index}/{len(stations)}: {station['name']}", run_id])
                 discovery_item = db.start_item(run_id, sid)
                 db.execute("UPDATE sync_items SET url=? WHERE id=?", [
-                    f"{SERVICES}/Messstellen/info?hzbnr={sid}", discovery_item])
+                    catalogue_url(sid), discovery_item])
                 try:
                     series_list = client.series(sid)
                     db.save_series(sid, series_list)
@@ -172,26 +185,33 @@ class SyncManager:
                     imported = False
                     try:
                         body = client.download(series)
-                        parsed = parse_csv(body, sid, series["unit"])
+                        parsed = parse_measurements(body, series)
                         checksum = hashlib.sha256(body).hexdigest()
                         # Content-addressed staging: DB points to a durable file before
                         # commit. Delete previous archive only after a successful import.
                         old = db.query("SELECT archive_path FROM series WHERE id=?",
                                        [series["id"]])[0]["archive_path"]
-                        archive = db.archives / f"{sid}-{series['parameter']}-{series['frequency']}-{checksum}.csv"
+                        safe_sid = sid.replace(":", "-")
+                        extension = "json" if sid.startswith("geosphere:") else "csv"
+                        archive_parameter = "weather" if extension == "json" else series["parameter"]
+                        archive = db.archives / f"{safe_sid}-{archive_parameter}-{series['frequency']}-{checksum}.{extension}"
                         temporary = db.archives / f"{uuid4().hex}.tmp"
                         temporary.write_bytes(body)
                         os.replace(temporary, archive)
                         inserted, updated = db.import_values(series, parsed, run_id, archive, checksum)
                         imported = True
-                        db.finish_item(item_id, "success", inserted=inserted, updated=updated,
+                        usable = any(value is not None for _, value in parsed.observations)
+                        db.finish_item(item_id, "success" if usable else "unavailable",
+                                       inserted=inserted, updated=updated,
                                        row_count=len(parsed.observations), checksum=checksum,
                                        archive_path=archive,
                                        first_day=min(day for day, _ in parsed.observations),
                                        last_day=max(day for day, _ in parsed.observations))
-                        if old and old != str(archive):
+                        if old and old != str(archive) and not db.query(
+                            "SELECT 1 FROM series WHERE archive_path=? LIMIT 1", [old]
+                        ):
                             Path(old).unlink(missing_ok=True)
-                        successes += 1
+                        successes += int(usable)
                     except Exception as exc:
                         failures += 1
                         station_failed = True
@@ -202,12 +222,16 @@ class SyncManager:
                         if archive is not None and not imported:
                             # Do not remove the previous successful snapshot when its
                             # checksum is identical to this failed import.
-                            reference = db.query("SELECT archive_path FROM series WHERE id=?",
-                                                 [series["id"]])[0]["archive_path"]
-                            if reference != str(archive):
+                            references = db.query(
+                                "SELECT 1 FROM series WHERE archive_path=? LIMIT 1", [str(archive)])
+                            if not references:
                                 archive.unlink(missing_ok=True)
-                has_q = any(s["parameter"] == "discharge" for s in series_list)
-                status = "failed" if station_failed else ("synced" if has_q else "unavailable")
+                has_data = bool(db.query("""
+                    SELECT 1 FROM observations o JOIN series s ON s.id=o.series_id
+                    WHERE s.station_id=? AND o.value IS NOT NULL
+                    AND (? OR s.parameter='discharge') LIMIT 1
+                """, [sid, station.get("kind") == "weather"]))
+                status = "failed" if station_failed else ("synced" if has_data else "unavailable")
                 db.execute("UPDATE stations SET status=? WHERE id=?", [status, sid])
             status = "partial" if failures else "success"
             message = f"{len(stations)} stations; {successes} series imported; {failures} failures."

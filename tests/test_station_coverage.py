@@ -26,7 +26,7 @@ class StationCoverageTests(unittest.TestCase):
 
     def add_values(self, descriptor, values):
         for day, value in values:
-            self.db.execute("INSERT INTO observations VALUES (?, ?, ?, 'test-run')",
+            self.db.execute("INSERT INTO observations (series_id, day, value, last_sync) VALUES (?, ?, ?, 'test-run')",
                             [descriptor["id"], day, value])
 
     def callback(self, app, output):
