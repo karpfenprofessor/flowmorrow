@@ -66,6 +66,16 @@ class WeatherBrowserTests(unittest.TestCase):
                     river.fill("Gail")
                     river.press("Enter")
                     expect(page.locator("#forecast-cards .js-plotly-plot")).to_be_visible()
+                    plot = page.locator("#forecast-cards .nsewdrag").first
+                    for width in (1440, 390):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        # The graph wrapper can be visible even when the axes
+                        # leave only a couple of pixels for bars and lines.
+                        page.wait_for_function("""() => {
+                            const graph = document.querySelector('#forecast-cards .js-plotly-plot');
+                            return graph && Math.abs(graph._fullLayout.width - graph.clientWidth) < 1;
+                        }""")
+                        self.assertGreater(plot.bounding_box()["height"], 100)
                     self.assertEqual(calls, ["gail"])
                     browser.close()
             finally:

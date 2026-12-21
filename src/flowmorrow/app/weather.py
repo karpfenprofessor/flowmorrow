@@ -48,7 +48,7 @@ def station_card(station, hours):
                         mode="lines", yaxis="y2", line=dict(color="#bb633a", width=2),
                         hovertemplate="%{y:.1f} °C<extra>Temperature</extra>")
         fig.update_layout(
-            template="plotly_white", height=245, hovermode="x unified",
+            template="plotly_white", hovermode="x unified",
             margin=dict(l=42, r=42, t=4, b=55), font=dict(family="inherit", size=11),
             legend=dict(orientation="h", y=-0.26),
             xaxis=dict(type="category", tickmode="array", tickvals=labels[::12],
@@ -56,7 +56,8 @@ def station_card(station, hours):
             yaxis=dict(title="mm", rangemode="tozero"),
             yaxis2=dict(title="°C", overlaying="y", side="right", showgrid=False),
         )
-        content = dcc.Graph(figure=fig, config={"displayModeBar": False, "responsive": True})
+        content = dcc.Graph(figure=fig, responsive=True, style={"height": "245px"},
+                            config={"displayModeBar": False})
     return html.Article([html.H3(station["name"]), content], className="panel forecast-card")
 
 
