@@ -159,13 +159,13 @@ class BrowserTests(unittest.TestCase):
                     checkbox.check()
                     expect(page.locator("#sync-button")).to_be_enabled(timeout=10000)
                     page.locator("#sync-button").click()
-                    expect(page.locator("#sync-history tbody tr")).to_have_count(1, timeout=20000)
-                    expect(page.locator("#sync-history tbody tr").first.locator("td").nth(1)).to_have_text(
-                        "success", timeout=20000)
+                    expect(page.locator("#sync-history .history-run")).to_have_count(1, timeout=20000)
+                    expect(page.locator("#sync-history .history-run > summary .history-badge")).to_have_text(
+                        "Successful", timeout=20000)
                     expect(page.locator("#clear-data")).to_be_enabled(timeout=20000)
                     page.once("dialog", lambda dialog: dialog.accept())
                     page.locator("#clear-data").click()
-                    expect(page.locator("#sync-history tbody tr")).to_have_count(0, timeout=10000)
+                    expect(page.locator("#sync-history .history-run")).to_have_count(0, timeout=10000)
                     self.assertEqual(db.enabled_ids(), ["1"])
                     self.assertEqual(db.query("SELECT count(*) n FROM observations")[0]["n"], 0)
                     self.assertEqual(db.query("SELECT * FROM sync_runs"), [])

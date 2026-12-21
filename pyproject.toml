@@ -26,4 +26,4 @@ flowmorrow = "flowmorrow.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"flowmorrow.app" = ["assets/*.css"]
+"flowmorrow.app" = ["assets/*.css", "assets/*.js"]
