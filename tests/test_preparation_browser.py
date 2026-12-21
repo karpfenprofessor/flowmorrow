@@ -98,6 +98,26 @@ class PreparationBrowserTests(unittest.TestCase):
                             const graph = document.querySelector('#preparation-chart .js-plotly-plot');
                             return graph?.data.length === 4 && graph.data.every(t => t.x.length === 3);
                         }""")
+                        # Reset must also clear interactive zoom when picker dates are unchanged.
+                        page.evaluate("""async () => {
+                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
+                            await Plotly.relayout(graph, {
+                                'xaxis.range': ['2024-01-02', '2024-01-03'],
+                                'yaxis.range': [1.5, 2.5],
+                                'yaxis.autorange': false
+                            });
+                        }""")
+                        page.locator("#preparation-chart-reset-dates").click()
+                        page.wait_for_function("""() => {
+                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
+                            return graph?.layout.xaxis.range[0].startsWith('2024-01-01')
+                                && graph.layout.yaxis.autorange !== false
+                                && graph.data.length === 4;
+                        }""")
+                        picker_box = page.locator("#preparation-chart-dates").bounding_box()
+                        button_box = page.locator("#preparation-chart-reset-dates").bounding_box()
+                        self.assertGreaterEqual(
+                            button_box["x"] - (picker_box["x"] + picker_box["width"]), 12)
                         # Re-enter the tab with persisted chart context, then reload the browser.
                         page.get_by_text("Historical Measurements", exact=True).click()
                         page.get_by_text("Model", exact=True).click()

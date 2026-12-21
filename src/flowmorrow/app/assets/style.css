@@ -315,6 +315,8 @@ button:disabled { opacity: .5; cursor: wait; }
 button.secondary { background: #edf3f6; color: #172b3a; margin: 8px 0; }
 label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 8px; }
 .chart-controls { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.prep-date-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.prep-date-controls button.secondary { margin: 0; align-self: center; }
 .history-panel { grid-column: 1 / -1; overflow-x: auto; }
 .history-panel > summary {
     margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 10px;

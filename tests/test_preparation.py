@@ -258,6 +258,18 @@ class PreparationTests(unittest.TestCase):
                                    trigger="preparation-chart-reset-dates")
         self.assertEqual(reset, (no_update,) * 5 + (None, None) + (no_update,) * 3)
 
+    def test_chart_reset_changes_ui_revision_even_when_dates_are_unchanged(self):
+        self.db.prepare_measurements(["level"])
+        app = create_app(self.db)
+        context = self.chart_controls(app, "gail")[0]
+        render = self.callback(app, "preparation-chart.figure")
+        args = (context, [], ["1"], "2024-01-02", "2024-01-04", "gail", 0)
+        original = render(*args, 0)
+        reset = render(*args, 1)
+        self.assertNotEqual(original.layout.uirevision, reset.layout.uirevision)
+        self.assertEqual(original.layout.xaxis.range, reset.layout.xaxis.range)
+        self.assertEqual(len(reset.data), 1)
+
     def test_chart_reloads_persisted_dataset_when_startup_cache_is_empty_and_on_tab_entry(self):
         self.add_weather()
         app = create_app(self.db)
