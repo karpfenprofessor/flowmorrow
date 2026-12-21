@@ -411,6 +411,18 @@ summary { cursor: pointer; margin: 20px 0 12px; }
 @media (min-width: 1200px) {
     .content-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
 }
+.forecast-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 16px 32px;
+    align-items: center;
+}
+.forecast-controls { text-align: right; overflow-wrap: anywhere; }
+.forecast-controls p { max-width: none; margin-top: 8px; }
+.forecast-controls .prep-error:empty { margin: 0; }
+@media (max-width: 700px) {
+    .forecast-heading { grid-template-columns: 1fr; }
+}
 .forecast-action { border: 0; padding: 0; margin: 0; }
 .forecast-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; margin-top: 20px; }
 .forecast-card { min-width: 0; }

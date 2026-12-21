@@ -18,20 +18,22 @@ VIENNA = ZoneInfo("Europe/Vienna")
 
 def layout():
     return html.Main([
-        html.Div([
-            html.Div("FORECAST / WEATHER", className="prep-eyebrow"),
-            html.H2("Station weather forecasts"),
-            html.P("Hourly precipitation and air temperature from GeoSphere Austria’s "
-                   "1 km forecast grid, at your selected weather stations. Times are local to Austria.",
-                   className="muted"),
-        ], className="prep-heading"),
-        html.Section([
-            html.Fieldset(html.Button("Load Weather Forecast", id="forecast-sync",
-                                      n_clicks=0, disabled=True),
-                          id="forecast-action", className="forecast-action"),
-            html.P(id="forecast-freshness", className="muted"),
-            html.Div(id="forecast-error", role="alert", className="prep-error"),
-        ], className="panel"),
+        html.Header([
+            html.Div([
+                html.Div("FORECAST / WEATHER", className="prep-eyebrow"),
+                html.H2("Station weather forecasts"),
+                html.P("Hourly precipitation and air temperature from GeoSphere Austria’s "
+                       "1 km forecast grid, at your selected weather stations. Times are local to Austria.",
+                       className="muted"),
+            ]),
+            html.Div([
+                html.Fieldset(html.Button("Load Weather Forecast", id="forecast-sync",
+                                          n_clicks=0, disabled=True),
+                              id="forecast-action", className="forecast-action"),
+                html.P(id="forecast-freshness", className="muted"),
+                html.Div(id="forecast-error", role="alert", className="prep-error"),
+            ], className="forecast-controls"),
+        ], className="prep-heading forecast-heading"),
         html.Div(id="forecast-cards", className="forecast-grid"),
     ], className="preparation-panel")
 
