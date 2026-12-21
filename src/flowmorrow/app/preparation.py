@@ -148,11 +148,13 @@ def layout():
             ] + [
                 html.Div([
                     html.Label("Date range (inclusive)"),
-                    dcc.DatePickerRange(id="preparation-chart-dates",
-                                        display_format="YYYY-MM-DD"),
-                    html.Button("Reset filter", id="preparation-chart-reset-dates",
-                                n_clicks=0, className="secondary",
-                                title="Restore the full saved dataset date range"),
+                    html.Div([
+                        dcc.DatePickerRange(id="preparation-chart-dates",
+                                            display_format="YYYY-MM-DD"),
+                        html.Button("Reset filter", id="preparation-chart-reset-dates",
+                                    n_clicks=0, className="secondary",
+                                    title="Restore the full saved dataset date range"),
+                    ], className="prep-date-controls"),
                 ]),
             ], className="chart-controls"),
             html.P(id="preparation-chart-coverage", className="muted"),
@@ -346,10 +348,11 @@ def register_callbacks(app, database):
         Input("preparation-chart-dates", "start_date"),
         Input("preparation-chart-dates", "end_date"),
         Input("river-selector", "value"), Input("preparation-poll", "n_intervals"),
+        Input("preparation-chart-reset-dates", "n_clicks"),
     )
-    def update_prepared_chart(context, left, right, start, end, river, _tick):
+    def update_prepared_chart(context, left, right, start, end, river, _tick, reset=0):
         message = None
-        revision = f"{river}:{context.get('run_id') if context else ''}"
+        revision = f"{river}:{context.get('run_id') if context else ''}:{reset}"
         if manager.busy:
             # The worker holds the database lock; never block progress polling on a read.
             message = "Preparation is running. The saved chart will refresh when it finishes."
@@ -369,7 +372,7 @@ def register_callbacks(app, database):
                          if row["kind"] == "water" and row["station_id"] in (right or [])]
                 rows = database.prepared_chart_series(
                     sorted(set(left + right)), start, end, river)
-                revision = f"{river}:{summary['run_id']}"
+                revision = f"{river}:{summary['run_id']}:{reset}"
                 return prepared_chart(rows, left, right, start, end, revision)
         return prepared_chart([], [], [], start, end, revision, message)
 
