@@ -2,6 +2,8 @@
 
 from dash import Dash, dcc, html
 
+from flowmorrow import __version__
+
 
 def create_app() -> Dash:
     """Create the local application with an empty, responsive home screen."""
@@ -10,10 +12,19 @@ def create_app() -> Dash:
         [
             html.Header(
                 [
-                    html.H1("Flowmorrow", className="app-name"),
+                    html.H1(
+                        [
+                            "Flowmorrow",
+                            html.Span(
+                                f"v{__version__.removesuffix('.0')}",
+                                className="app-version",
+                                title=f"Version {__version__}",
+                            ),
+                        ],
+                        className="app-name",
+                    ),
                     html.Div(
                         [
-                            html.Label("River", htmlFor="river-selector"),
                             dcc.Dropdown(
                                 id="river-selector",
                                 options=[],
