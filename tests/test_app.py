@@ -99,16 +99,16 @@ class AppLayoutTests(unittest.TestCase):
         app = self.app()
         callback = next(value["callback"].__wrapped__ for key, value in app.callback_map.items()
                         if key.startswith("sync-button.disabled@"))
-        self.assertTrue(callback("", "gail"))
+        self.assertTrue(callback("", "", "gail"))
         app.flowmorrow_sync.apply_selection(["1"], "gail")
-        self.assertFalse(callback("", "gail"))
+        self.assertFalse(callback("", "", "gail"))
         app.flowmorrow_sync.guard.acquire()
         try:
-            self.assertTrue(callback("", "gail"))
+            self.assertTrue(callback("", "", "gail"))
         finally:
             app.flowmorrow_sync.guard.release()
         app.flowmorrow_sync.apply_selection([], "gail")
-        self.assertTrue(callback("", "gail"))
+        self.assertTrue(callback("", "", "gail"))
 
     def test_header_displays_package_version(self):
         with patch("flowmorrow.app.__version__", "0.1.0"):
@@ -155,7 +155,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNotNone(find(log_panel, "discovery-log"))
         self.assertIsNotNone(find(log_panel, "discovery-status"))
         self.assertIsNone(find(app.layout, "chart-dates").end_date)
-        self.assertEqual(len(app.callback_map), 9)
+        self.assertEqual(len(app.callback_map), 11)
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
         tabs = find(app.layout, "main-tabs")
         self.assertEqual(tabs.children[0].label, "Historical Measurements")
@@ -184,7 +184,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(len(paragraphs), 1)
         self.assertIn("Check stations to include them", paragraphs[0].children)
         self.assertIn("Your selections are saved automatically", paragraphs[0].children)
-        self.assertIn("Closed stations may still offer historical measurements", paragraphs[0].children)
+        self.assertIn("Only active, catalogue-available stations are listed", paragraphs[0].children)
         self.assertIn("checking a station does not start a download", paragraphs[0].children)
         self.assertIn("before changing selections", paragraphs[0].children)
         self.assertEqual(paragraphs[0].className, main.children[0].children[0].className)
@@ -231,7 +231,7 @@ class AppLayoutTests(unittest.TestCase):
         with patch.object(app.flowmorrow_sync, "apply_selection") as apply:
             self.assertEqual(callback(["gail:1"], [{"id": "1", "river_id": "gail"}],
                                       "gail", [{"id": "gail:1"}]), "")
-            apply.assert_called_once_with(["1"], "gail")
+            apply.assert_called_once_with(["1"], "gail", kind="water")
         with patch.object(app.flowmorrow_sync, "apply_selection",
                           side_effect=RuntimeError("busy")):
             self.assertIn("Could not save selection: busy",

@@ -177,7 +177,7 @@ class BrowserTests(unittest.TestCase):
                     page.wait_for_function(
                         "() => document.querySelector('#discharge-chart .js-plotly-plot').data.length === 1")
                     page.wait_for_function("""() => document.querySelector('#station-map .js-plotly-plot')
-                        .data.some(trace => trace.customdata.includes('1') && trace.marker.color === '#238636')""")
+                        .data.some(trace => trace.customdata.includes('1') && trace.marker.color === '#2563eb')""")
                     page.evaluate("""() => {
                         const graph = document.querySelector('#station-map .js-plotly-plot');
                         const curve = graph.data.findIndex(trace => trace.customdata.includes('1'));

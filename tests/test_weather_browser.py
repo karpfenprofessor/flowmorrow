@@ -1,0 +1,104 @@
+"""Opt-in browser check of both station tables using only offline responses."""
+
+import os
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import patch
+
+from flowmorrow.app import create_app
+from flowmorrow.app.views import station_map
+from flowmorrow.storage.database import Database
+from flowmorrow.sync import SyncManager
+from test_weather import FakeWeatherClient
+
+
+@unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
+                     "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
+class WeatherBrowserTests(unittest.TestCase):
+    def test_weather_and_water_selection_download_chart_and_river_switch(self):
+        from playwright.sync_api import sync_playwright, expect
+        from werkzeug.serving import make_server
+
+        def offline_map(stations, selected, river="gail"):
+            figure = station_map(stations, selected, river)
+            figure.update_layout(map_style="white-bg")
+            return figure
+
+        with TemporaryDirectory() as directory, patch("flowmorrow.app.station_map", offline_map):
+            db = Database(directory)
+            manager = SyncManager(db, FakeWeatherClient)
+            app = create_app(db, manager)
+            server = make_server("127.0.0.1", 0, app.server, threaded=True)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(
+                        channel=os.environ.get("FLOWMORROW_BROWSER_CHANNEL", "chrome"), headless=True)
+                    page = browser.new_page(viewport={"width": 1500, "height": 1100})
+                    page.route("**/*", lambda route: route.continue_()
+                               if route.request.url.startswith("http://127.0.0.1:") else route.abort())
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.goto(f"http://127.0.0.1:{server.server_port}")
+                    expect(page.locator("#discovery-status")).to_contain_text(
+                        "3 stations discovered", timeout=20000)
+                    water = page.locator("#sync-stations-table tr").filter(
+                        has_text="Station 1").get_by_role("checkbox")
+                    weather = page.locator("#weather-stations-table tr").filter(
+                        has_text="Weather 1").get_by_role("checkbox")
+                    expect(water).not_to_be_checked()
+                    expect(weather).not_to_be_checked()
+                    weather.check()
+                    expect(page.locator("#sync-button")).to_be_enabled(timeout=10000)
+                    water.check()
+                    expect(page.locator("#selection-status")).to_be_empty()
+                    page.wait_for_function("""() => document.querySelector('#station-map .js-plotly-plot')
+                        .data.filter(t => ['#2563eb', '#eab308'].includes(t.marker.color)).length === 2""")
+                    self.assertEqual(db.enabled_ids(), ["1", "geosphere:1"])
+                    page.locator("#sync-button").click()
+                    expect(page.locator("#sync-status")).to_contain_text(
+                        "2 stations; 2 series imported; 0 failures", timeout=20000)
+                    expect(page.locator("#weather-stations-table")).to_contain_text("2024-01-03")
+                    water.uncheck()
+                    expect(page.locator("#sync-button")).to_be_enabled(timeout=10000)
+                    page.wait_for_function("""() => document.querySelector('#station-map .js-plotly-plot')
+                        .data.filter(t => ['#2563eb', '#eab308'].includes(t.marker.color)).length === 1""")
+                    self.assertEqual(db.enabled_ids(), ["geosphere:1"])
+                    field = page.locator("#parameter-selector input")
+                    field.fill("Daily precipitation")
+                    field.press("Enter")
+                    start = page.get_by_role("textbox", name="Start Date", exact=True)
+                    end = page.get_by_role("textbox", name="End Date", exact=True)
+                    end.fill("2024-01-03")
+                    end.press("Enter")
+                    start.fill("2024-01-01")
+                    start.press("Enter")
+                    page.wait_for_function("""() => {
+                        const graph = document.querySelector('#discharge-chart .js-plotly-plot');
+                        return graph.layout.yaxis.title.text === 'mm' && graph.data.length === 1
+                            && graph.data[0].y[0] === 0;
+                    }""")
+                    page.locator("#sync-history-panel > summary").click()
+                    expect(page.locator("#sync-history")).to_contain_text("2 series imported")
+                    page.reload()
+                    expect(weather).to_be_checked(timeout=20000)
+                    expect(water).not_to_be_checked()
+                    river = page.locator("#river-selector input")
+                    river.fill("Isel")
+                    river.press("Enter")
+                    expect(page.locator("#discovery-status")).to_contain_text(
+                        "3 stations discovered", timeout=20000)
+                    expect(weather).not_to_be_checked(timeout=20000)
+                    expect(page.locator("#sync-button")).to_be_disabled(timeout=10000)
+                    self.assertEqual(db.enabled_ids("gail"), ["geosphere:1"])
+                    self.assertEqual(db.enabled_ids("isel"), [])
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=10)
+                if manager.guard.acquire(timeout=10):
+                    manager.guard.release()
+                db.close()

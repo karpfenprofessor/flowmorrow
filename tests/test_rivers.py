@@ -249,6 +249,8 @@ class DiscoveryContractTests(unittest.TestCase):
                      "properties": {"hzbnr": 1, "name": "Inside", "gewaesser": "Tributary"}},
                     {"geometry": {"coordinates": [15, 47]},
                      "properties": {"hzbnr": 2, "name": "Outside"}},
+                    {"geometry": {"coordinates": [13, 47]},
+                     "properties": {"hzbnr": 3, "name": "Closed", "aufgelassen": "2020-01-01"}},
                 ]
                 def get(url, **kwargs):
                     if url == BASIN_WFS:
@@ -256,9 +258,10 @@ class DiscoveryContractTests(unittest.TestCase):
                                       kwargs["params"]["filter"])
                         return Mock(content=polygon)
                     self.assertEqual(url, STATIONS)
-                    return Mock(json=Mock(return_value={"features": features, "numberMatched": 2}))
+                    return Mock(json=Mock(return_value={"features": features, "numberMatched": 3}))
                 with patch.object(client, "get", side_effect=get):
                     stations = client.discover(river.id)
                 self.assertEqual([s["id"] for s in stations], ["1"])
+                self.assertEqual(client.unavailable_station_ids, ["3"])
                 self.assertNotIn("basin_id", stations[0])
 

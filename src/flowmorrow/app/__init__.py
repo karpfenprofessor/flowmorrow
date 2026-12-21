@@ -1,6 +1,7 @@
 """Historical measurements UI with independently saved river selections."""
 
 from datetime import date, timedelta
+import json
 from uuid import uuid4
 
 from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_update
@@ -12,6 +13,59 @@ from flowmorrow.formatting import measurement_label
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
 from flowmorrow.rivers import RIVERS, get_river
+
+
+def station_table_layout(weather=False):
+    """Keep both catalogues' selection, coverage columns and styling identical."""
+    columns = [
+        ("Station", "name"), ("GeoSphere ID" if weather else "HZB ID", "station_id"),
+        ("History / elevation" if weather else "Watercourse", "watercourse"),
+        ("Official status", "official_status"), ("Catalogue", "catalogue"),
+        ("Available measurements", "measurements"),
+        ("Downloaded measurements", "downloaded_measurements"),
+        ("Measurement completeness", "measurement_completeness"),
+        ("Last successful sync (UTC)", "last_success"),
+    ]
+    return dash_table.DataTable(
+        id="weather-stations-table" if weather else "sync-stations-table",
+        columns=[{"name": name, "id": key} for name, key in columns],
+        data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
+        tooltip_header={
+            "station_id": "Station identifier used by GeoSphere Austria." if weather else
+                          "Station identifier used by eHYD.",
+            "watercourse": "Combined histories join station records. Do not select both a combined "
+                           "history and its components. Elevation is in metres." if weather else
+                           "Station watercourse.",
+            "official_status": "Whether the station is active or closed, not whether "
+                               "historical measurements are available.",
+            "catalogue": "Whether the station has an available provider catalogue entry.",
+            "measurements": "Provider-supported daily parameters; some may have no readings at this "
+                            "station. Actual coverage is shown after download." if weather else
+                            "Measurement types found during station discovery; "
+                            "these may not have been downloaded yet.",
+            "downloaded_measurements": "First and last stored non-missing measurement dates per series; "
+                                      "gaps may exist within this range. Not downloaded means no "
+                                      "non-missing values are stored.",
+            "measurement_completeness": "Expected calendar days or months between the first and last "
+                                       "stored non-missing dates, inclusive. Missing includes null "
+                                       "values and absent dates within that range. "
+                                       "Percentage = missing / expected × 100.",
+            "last_success": "When the last successful download finished (UTC), "
+                            "not the date of the latest measurement.",
+        },
+        tooltip_delay=200, tooltip_duration=None, sort_action="native",
+        page_action="none", cell_selectable=False,
+        style_table={"overflowX": "auto"},
+        style_cell={"textAlign": "left", "fontFamily": "inherit", "fontSize": 12,
+                    "padding": "9px", "whiteSpace": "normal", "height": "auto",
+                    "minWidth": "90px", "maxWidth": "260px"},
+        style_header={"fontWeight": "600", "backgroundColor": "#edf3f6"},
+        style_cell_conditional=[
+            {"if": {"column_id": column}, "whiteSpace": "pre-line",
+             "minWidth": "280px", "maxWidth": "360px"}
+            for column in ("downloaded_measurements", "measurement_completeness")
+        ],
+    )
 
 
 def create_app(database=None, sync_manager=None) -> Dash:
@@ -47,13 +101,13 @@ def create_app(database=None, sync_manager=None) -> Dash:
                 html.Main([
                     html.Section([
                         html.P([
-                            "Find eHYD stations in the selected catchment, including tributaries and "
-                            "lake gauges, and list their available measurements. This does not download "
+                            "Find eHYD water stations and GeoSphere weather stations in the selected "
+                            "catchment, including tributaries, and list their measurements. This does not download "
                             "measurements. All stations start unchecked.",
                             html.Br(),
                             html.Strong("Reload rebuilds this catchment's station links: "),
                             "after confirmation, discovered memberships, selections and discovery logs "
-                            "are reset. Shared stations, measurements, CSVs and sync history are retained. "
+                            "are reset. Shared stations, measurements, raw archives and sync history are retained. "
                             "Manual memberships are retained. Failed discovery can be retried with Reload.",
                         ], className="reload-description"),
                         html.Button("Reload Available Stations in Catchment Area",
@@ -67,12 +121,12 @@ def create_app(database=None, sync_manager=None) -> Dash:
                             open=False, hidden=True, key="no-discovery"),
                     ], className="panel station-panel reload-panel"),
                     html.Section([
-                        html.H2("Stations in the Catchment Area"),
+                        html.H2("Water Stations in the Catchment Area"),
                         html.P("Check stations to include them in data downloads and the chart. "
                                 "All new stations start unchecked. Your selections are saved automatically; "
                                 "checking a station does not start a download. Unchecking removes it from "
                                 "the chart and future downloads but keeps its stored data. "
-                                "Closed stations may still offer historical measurements. "
+                                "Only active, catalogue-available stations are listed. "
                                 "Wait for discovery or a data download to finish before changing selections.",
                                 className="reload-description"),
                         html.Div([
@@ -90,53 +144,18 @@ def create_app(database=None, sync_manager=None) -> Dash:
                         ], className="action-help"),
                         html.Div(id="action-status", role="status"),
                         html.Div(id="selection-status", role="status"),
-                        dash_table.DataTable(
-                            id="sync-stations-table",
-                            columns=[
-                                {"name": "Station", "id": "name"},
-                                {"name": "HZB ID", "id": "station_id"},
-                                {"name": "Watercourse", "id": "watercourse"},
-                                {"name": "Official status", "id": "official_status"},
-                                {"name": "Catalogue", "id": "catalogue"},
-                                {"name": "Available measurements", "id": "measurements"},
-                                {"name": "Downloaded measurements", "id": "downloaded_measurements"},
-                                {"name": "Measurement completeness", "id": "measurement_completeness"},
-                                {"name": "Last successful sync (UTC)", "id": "last_success"},
-                            ],
-                            data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
-                            tooltip_header={
-                                "station_id": "Station identifier used by eHYD.",
-                                "official_status": "Whether the station is active or closed, not whether "
-                                                   "historical measurements are available.",
-                                "catalogue": "Whether the station has an available eHYD catalogue entry.",
-                                "measurements": "Measurement types found during station discovery; "
-                                                "these may not have been downloaded yet.",
-                                "downloaded_measurements": "First and last stored non-missing measurement "
-                                                            "dates per series; gaps may exist within "
-                                                            "this range. Not downloaded means no "
-                                                            "non-missing values are stored.",
-                                "measurement_completeness": "Expected calendar days or months between "
-                                                             "the first and last stored non-missing "
-                                                             "dates, inclusive. Missing includes null "
-                                                             "values and absent dates within that range. "
-                                                             "Percentage = missing / expected × 100.",
-                                "last_success": "When the last successful download finished (UTC), "
-                                                "not the date of the latest measurement.",
-                            },
-                            tooltip_delay=200, tooltip_duration=None,
-                            sort_action="native", page_action="none", cell_selectable=False,
-                            style_table={"overflowX": "auto"},
-                            style_cell={"textAlign": "left", "fontFamily": "inherit",
-                                        "fontSize": 12, "padding": "9px", "whiteSpace": "normal",
-                                        "height": "auto", "minWidth": "90px", "maxWidth": "260px"},
-                            style_header={"fontWeight": "600", "backgroundColor": "#edf3f6"},
-                            style_cell_conditional=[
-                                {"if": {"column_id": "downloaded_measurements"},
-                                 "whiteSpace": "pre-line", "minWidth": "280px", "maxWidth": "360px"},
-                                {"if": {"column_id": "measurement_completeness"},
-                                 "whiteSpace": "pre-line", "minWidth": "280px", "maxWidth": "360px"},
-                            ],
-                        ),
+                        station_table_layout(),
+                        html.Br(),
+                        html.H2("Weather Stations in the Catchment Area"),
+                        html.Div(
+                            "GeoSphere Austria daily histories. Use the same download button for checked "
+                            "stations in either table. Combined histories and their component records are "
+                            "listed separately; choose one representation, not both. Available measurements "
+                            "are supported parameters, not a guarantee of readings at every station. "
+                            "Historical station locations can differ from a combined history's location.",
+                            className="reload-description"),
+                        html.Div(id="weather-selection-status", role="status"),
+                        station_table_layout(weather=True),
                         html.Details([
                             html.Summary("Sync log"),
                             html.Pre([
@@ -148,12 +167,13 @@ def create_app(database=None, sync_manager=None) -> Dash:
                     ], className="panel station-panel"),
                     html.Section([
                         html.H2("Station map"),
-                        html.P("Green: checked for downloads and charts. Red: unchecked. "
+                        html.P("Water: blue when checked, grey when unchecked. "
+                                "Weather: yellow when checked, red when unchecked. "
                                "Colours do not indicate station health or data availability. "
-                               "Change selections in the table above.",
+                                "Larger markers: weather stations. Change selections in the tables above.",
                                className="muted"),
                         dcc.Graph(id="station-map", figure=station_map([], [])),
-                        html.P("Station data: eHYD / BMLUK. Catchment: NGP 2021, "
+                        html.P("Station data: eHYD / BMLUK; GeoSphere Austria (CC BY 4.0). Catchment: NGP 2021, "
                                "BMLUK / Umweltbundesamt (CC BY 4.0). "
                                "Map: © OpenStreetMap contributors.",
                                className="muted attribution"),
@@ -184,7 +204,10 @@ def create_app(database=None, sync_manager=None) -> Dash:
                         html.P("Monthly temperature is labelled monthly. Gaps indicate missing "
                                "measurements and are not filled. Historical water levels may use "
                                "different reference elevations, so values across those changes "
-                               "may not be directly comparable.",
+                                "may not be directly comparable. Weather dates use provider observation "
+                                "windows, which vary by parameter (not necessarily midnight to midnight). "
+                                "Quality flags and original values are retained; readings are not "
+                                "filtered by quality. No-precipitation/no-snow codes are plotted as zero.",
                                className="muted"),
                     ], className="panel"),
                     html.Details([
@@ -319,8 +342,9 @@ def create_app(database=None, sync_manager=None) -> Dash:
         """, [latest["id"]]) if latest else []
         details = "\n".join(
             f"{i['started_at'][:19]} UTC  {i['name'] or i['station_id']} "
-            f"(HZB {i['station_id']}) / "
-            f"{measurement_label(i) if i['series_id'] else 'Catalogue check'}: "
+            + (f"(GeoSphere {i['station_id'].split(':')[-1]}) / "
+               if i["station_id"].startswith("geosphere:") else f"(HZB {i['station_id']}) / ")
+            + f"{measurement_label(i) if i['series_id'] else 'Catalogue check'}: "
             f"{i['status']}"
             + (f"; {i['inserted']} new; {i['updated']} revised; {i['row_count']} rows parsed"
                if i["series_id"] and i["status"] == "success" else "")
@@ -360,10 +384,11 @@ def create_app(database=None, sync_manager=None) -> Dash:
     @app.callback(
         Output("sync-button", "disabled", allow_duplicate=True),
         Input("selection-status", "children"),
+        Input("weather-selection-status", "children"),
         State("river-selector", "value"),
         prevent_initial_call=True,
     )
-    def sync_available(_selection, river):
+    def sync_available(_selection, _weather_selection, river):
         return manager.busy or not database.selected_stations(river)
 
     @app.callback(
@@ -372,9 +397,22 @@ def create_app(database=None, sync_manager=None) -> Dash:
         Input("stations-data", "data"),
     )
     def station_table(stations):
+        return table_rows([s for s in stations if s.get("kind", "water") == "water"])
+
+    @app.callback(
+        Output("weather-stations-table", "data"),
+        Output("weather-stations-table", "selected_row_ids"),
+        Output("weather-stations-table", "selected_rows"),
+        Input("stations-data", "data"),
+    )
+    def weather_table(stations):
+        return table_rows([s for s in stations if s.get("kind") == "weather"])
+
+    def table_rows(stations):
         rows = [{
-            "id": f"{s['river_id']}:{s['id']}", "station_id": s["id"],
-            "name": s["name"], "watercourse": s["watercourse"],
+            "id": f"{s['river_id']}:{s['id']}", "station_id": s["id"].removeprefix("geosphere:"),
+            "name": s["name"], "watercourse": weather_description(s) if s.get("kind") == "weather"
+                                            else s["watercourse"],
             "official_status": "Closed" if s["closed"] else "Active",
             "catalogue": "Available" if s["catalog_available"] else "Unavailable",
             "measurements": s["measurements"] or "None offered / not verified",
@@ -404,30 +442,46 @@ def create_app(database=None, sync_manager=None) -> Dash:
                   State("sync-stations-table", "data"),
                   prevent_initial_call=True)
     def save_selection(selected, stations, river, table_rows):
+        return save_table_selection(selected, stations, river, table_rows, "water")
+
+    @app.callback(Output("weather-selection-status", "children"),
+                  Input("weather-stations-table", "selected_row_ids"),
+                  State("stations-data", "data"), State("river-selector", "value"),
+                  State("weather-stations-table", "data"), prevent_initial_call=True)
+    def save_weather_selection(selected, stations, river, table_rows):
+        return save_table_selection(selected, stations, river, table_rows, "weather")
+
+    def save_table_selection(selected, stations, river, table_rows, kind):
         if not stations or any(s["river_id"] != river for s in stations):
             return no_update
         # Empty old selections have no namespace of their own. Verify the table
         # has caught up as well before accepting an uncheck-all event.
-        expected = {f"{river}:{s['id']}" for s in stations}
+        expected = {f"{river}:{s['id']}" for s in stations if s.get("kind", "water") == kind}
         if {row["id"] for row in table_rows} != expected:
             return no_update
         ids = selected_station_ids(selected, river)
         if ids is None:
             return no_update
-        if ids == database.enabled_ids(river):
+        if not set(ids) <= {s["id"] for s in stations if s.get("kind", "water") == kind}:
+            return no_update
+        scoped = {s["id"] for s in stations if s.get("kind", "water") == kind}
+        if set(ids) == set(database.enabled_ids(river)) & scoped:
             return no_update
         try:
-            manager.apply_selection(ids, river)
+            manager.apply_selection(ids, river, kind=kind)
             return ""
         except Exception as exc:
             return f"Could not save selection: {exc}. Wait for the current operation and retry."
 
     @app.callback(Output("station-map", "figure"),
                   Input("stations-data", "data"), Input("sync-stations-table", "selected_row_ids"),
-                  Input("river-selector", "value"))
-    def update_map(stations, selected, river):
+                  Input("river-selector", "value"),
+                  Input("weather-stations-table", "selected_row_ids"),
+                  Input("selection-status", "children"), Input("weather-selection-status", "children"))
+    def update_map(stations, selected, river, weather_selected=None, _water_status=None, _weather_status=None):
         stations = [s for s in stations if s["river_id"] == river]
-        return station_map(stations, selected_station_ids(selected, river) or [], river)
+        # Render the saved selection, never an invalid or rejected checkbox edit.
+        return station_map(stations, database.enabled_ids(river), river)
 
     @app.callback(Output("chart-dates", "start_date"), Output("chart-dates", "end_date"),
                   Input("latest-discharge-date", "data"))
@@ -441,13 +495,15 @@ def create_app(database=None, sync_manager=None) -> Dash:
                   Input("sync-stations-table", "selected_row_ids"), Input("parameter-selector", "value"),
                   Input("chart-dates", "start_date"), Input("chart-dates", "end_date"),
                   Input("latest-discharge-date", "data"), Input("stations-data", "data"),
-                  Input("river-selector", "value"))
-    def update_chart(selected, parameter, start, end, latest, _stations, river):
+                  Input("river-selector", "value"),
+                  Input("weather-stations-table", "selected_row_ids"),
+                  Input("selection-status", "children"), Input("weather-selection-status", "children"))
+    def update_chart(selected, parameter, start, end, latest, _stations, river, weather_selected=None,
+                     _water_status=None, _weather_status=None):
         latest = latest["latest"] if latest["river"] == river else None
-        rows = database.chart_series(selected_station_ids(selected, river) or [],
-                                     parameter, start, end, river)
-        label = f"Latest stored discharge date: {latest}." if latest else (
-            "No discharge stored yet; the default range is set after the first successful sync.")
+        rows = database.chart_series(database.enabled_ids(river), parameter, start, end, river)
+        label = f"Default range ends at latest stored discharge date (or weather if none): {latest}." if latest else (
+            "No measurements stored yet; the default range is set after the first successful sync.")
         return chart(rows, parameter, start, end), label
 
     return app
@@ -459,3 +515,11 @@ def selected_station_ids(selected, river):
     if any(not value.startswith(prefix) for value in (selected or [])):
         return None
     return sorted(value[len(prefix):] for value in (selected or []))
+
+
+def weather_description(station):
+    metadata = json.loads(station["metadata"])
+    group = metadata.get("group_id")
+    history = ("Combined history" if metadata.get("type") == "COMBINED" else
+               f"Component of {group}" if group is not None else "Individual station")
+    return f"{history} · {metadata.get('altitude', '—')} m"

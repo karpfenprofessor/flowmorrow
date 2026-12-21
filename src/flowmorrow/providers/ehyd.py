@@ -1,6 +1,6 @@
 """Public eHYD downloads and official NGP catchment-based station discovery."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import csv
 import math
@@ -37,6 +37,8 @@ PRODUCTS = {
 class ParsedCSV:
     metadata: dict
     observations: list[tuple[date, float | None]]
+    quality_flags: dict = field(default_factory=dict)
+    source_values: dict = field(default_factory=dict)
 
 
 def decode_csv(body: bytes) -> str:
@@ -160,7 +162,7 @@ class EhydClient:
         response.raise_for_status()
         return response
 
-    def discover(self, river="gail"):
+    def catchment(self, river="gail"):
         config = get_river(river)
         filter_xml = (
             '<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" '
@@ -171,11 +173,16 @@ class EhydClient:
             '</fes:ValueReference><fes:Literal>' + config.basin_id +
             '</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>'
         )
-        basin = basin_geometry(self.get(BASIN_WFS, params={
+        return basin_geometry(self.get(BASIN_WFS, params={
             "service": "WFS", "version": "2.0.0", "request": "GetFeature",
             "typeNames": "hy-p:DrainageBasin", "filter": filter_xml,
         }).content)
+
+    def discover(self, river="gail", basin=None):
+        config = get_river(river)
+        basin = self.catchment(river) if basin is None else basin
         stations = []
+        self.unavailable_station_ids = []
         offset = 0
         while True:
             page = self.get(STATIONS, params={
@@ -191,6 +198,9 @@ class EhydClient:
                 if not basin.covers(Point(lon, lat)):
                     continue
                 p = feature["properties"]
+                if p.get("aufgelassen") is not None:
+                    self.unavailable_station_ids.append(str(p["hzbnr"]))
+                    continue
                 stations.append({
                     "id": str(p["hzbnr"]), "name": p["name"],
                     "watercourse": p.get("gewaesser", ""),
@@ -203,7 +213,7 @@ class EhydClient:
                 break
             if total is None and len(features) < 1000:
                 break
-        if not stations:
+        if not stations and not self.unavailable_station_ids:
             raise ValueError(f"Discovery returned no {config.label} stations; existing data preserved")
         return stations
 
