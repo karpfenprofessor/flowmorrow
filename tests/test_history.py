@@ -455,7 +455,7 @@ class StorageSyncTests(unittest.TestCase):
         self.assertEqual(figure.data[0].name, "Water · not selected")
         self.assertEqual(figure.data[0].marker.color, "#9ca3af")
         self.assertEqual(figure.data[0].marker.symbol, "circle")
-        self.assertEqual(figure.data[0].marker.size, 8)
+        self.assertEqual(figure.data[0].marker.size, 10)
         self.assertEqual(len(figure.data[0].lat), 2)
 
 

@@ -99,7 +99,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
                              value="gail", clearable=False, placeholder="Select a river"),
             ], className="river-selector"),
         ], className="app-header"),
-        dcc.Tabs(id="main-tabs", value="historical", children=[
+        dcc.Tabs(id="main-tabs", value="historical", mobile_breakpoint=0, children=[
             dcc.Tab(label="Historical Measurements", value="historical", children=[
                 html.Main([
                     html.Section([
@@ -233,6 +233,15 @@ def create_app(database=None, sync_manager=None) -> Dash:
                         html.Div(id="sync-history"),
                     ], id="sync-history-panel", className="panel history-panel", open=False),
                 ], className="content-grid"),
+            ]),
+            dcc.Tab(label="Model", value="model", children=[
+                dcc.Tabs(id="model-tabs", value="preparation", mobile_breakpoint=0,
+                         parent_className="model-subtabs", children=[
+                    dcc.Tab(label="Preparation", value="preparation", children=[],
+                            className="model-subtab", selected_className="model-subtab--selected"),
+                    dcc.Tab(label="Training", value="training", children=[],
+                            className="model-subtab", selected_className="model-subtab--selected"),
+                ]),
             ]),
             dcc.Tab(label="Forecast", value="forecast", children=[]),
         ]),

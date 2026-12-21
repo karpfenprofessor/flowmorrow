@@ -159,9 +159,26 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
         tabs = find(app.layout, "main-tabs")
         self.assertEqual(tabs.children[0].label, "Historical Measurements")
-        self.assertEqual(tabs.children[1].label, "Forecast")
-        self.assertEqual(tabs.children[1].value, "forecast")
-        self.assertEqual(tabs.children[1].children, [])
+        self.assertEqual(tabs.children[2].label, "Forecast")
+        self.assertEqual(tabs.children[2].value, "forecast")
+        self.assertEqual(tabs.children[2].children, [])
+
+    def test_model_menu_has_two_empty_nested_tabs(self):
+        app = self.app()
+        tabs = find(app.layout, "main-tabs")
+        self.assertEqual([tab.label for tab in tabs.children],
+                         ["Historical Measurements", "Model", "Forecast"])
+        self.assertEqual(tabs.value, "historical")
+        self.assertEqual(tabs.mobile_breakpoint, 0)
+        model = tabs.children[1]
+        self.assertEqual(model.value, "model")
+        (subtabs,) = model.children
+        self.assertEqual(subtabs.id, "model-tabs")
+        self.assertEqual(subtabs.parent_className, "model-subtabs")
+        self.assertEqual(subtabs.value, "preparation")
+        self.assertEqual(subtabs.mobile_breakpoint, 0)
+        self.assertEqual([(tab.label, tab.value, tab.children) for tab in subtabs.children],
+                         [("Preparation", "preparation", []), ("Training", "training", [])])
 
     def test_station_table_expands_without_vertical_scroll_or_fixed_headers(self):
         table = find(self.app().layout, "sync-stations-table")

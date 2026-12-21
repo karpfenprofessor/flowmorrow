@@ -1,6 +1,7 @@
 """Opt-in real-browser workflow using deterministic offline provider responses."""
 
 import os
+import re
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import unittest
@@ -16,6 +17,65 @@ from test_history import FakeClient
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
                      "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
 class BrowserTests(unittest.TestCase):
+    def test_model_subtabs_are_empty_and_aligned_with_parent(self):
+        from playwright.sync_api import sync_playwright, expect
+        from werkzeug.serving import make_server
+
+        def offline_map(stations, selected, river="gail"):
+            figure = station_map(stations, selected, river)
+            figure.update_layout(map_style="white-bg")
+            return figure
+
+        with TemporaryDirectory() as directory, patch("flowmorrow.app.station_map", offline_map):
+            db = Database(directory)
+            manager = SyncManager(db, lambda: FakeClient())
+            app = create_app(db, manager)
+            server = make_server("127.0.0.1", 0, app.server, threaded=True)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(
+                        channel=os.environ.get("FLOWMORROW_BROWSER_CHANNEL", "chrome"),
+                        headless=True,
+                    )
+                    page = browser.new_page()
+                    page.route("**/*", lambda route: route.continue_()
+                               if route.request.url.startswith("http://127.0.0.1:")
+                               else route.abort())
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.goto(f"http://127.0.0.1:{server.server_port}")
+                    model = page.locator("#main-tabs .tab").filter(has_text="Model")
+                    for width in (1440, 390):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        model.click()
+                        submenu = page.locator(".model-subtabs")
+                        expect(submenu).to_be_visible()
+                        parent_box = model.bounding_box()
+                        submenu_box = submenu.bounding_box()
+                        self.assertAlmostEqual(parent_box["x"], submenu_box["x"], delta=1)
+                        self.assertAlmostEqual(parent_box["width"], submenu_box["width"], delta=1)
+                        self.assertGreaterEqual(submenu_box["y"],
+                                                parent_box["y"] + parent_box["height"] - 1)
+                        for label in ("Preparation", "Training"):
+                            tab = page.locator("#model-tabs .tab").filter(has_text=label)
+                            tab.click()
+                            expect(tab).to_have_class(re.compile(r"\bmodel-subtab--selected\b"))
+                            expect(submenu.locator(".tab-content")).to_be_empty()
+                        page.get_by_text("Forecast", exact=True).click()
+                        expect(submenu).not_to_be_visible()
+                    page.get_by_text("Historical Measurements", exact=True).click()
+                    expect(page.locator("#refresh-stations")).to_be_visible()
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=10)
+                manager.guard.acquire(timeout=10)
+                manager.guard.release()
+                db.close()
+
     def test_switch_rivers_with_shared_measurements_and_independent_checkboxes(self):
         from playwright.sync_api import sync_playwright, expect
         from werkzeug.serving import make_server

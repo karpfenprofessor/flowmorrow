@@ -20,6 +20,32 @@ body {
     padding: 10px 20px;
 }
 
+.model-subtabs {
+    width: calc(100% / 3);
+    margin: 0 auto;
+}
+
+#model-tabs .model-subtab {
+    min-width: 0;
+    padding: 4px 4px;
+    font-size: 13px;
+    background: #edf3f6;
+    border-top: 0;
+}
+
+#model-tabs .model-subtab--selected {
+    color: #087f8c;
+    background: #ffffff;
+    border-top: 0;
+    border-bottom: 3px solid #087f8c;
+    font-weight: 600;
+}
+
+@media (max-width: 480px) {
+    #model-tabs .model-subtab { font-size: 11px; padding-inline: 1px; }
+    #main-tabs .tab { padding-inline: 4px; }
+}
+
 .app-header {
     position: sticky;
     top: 0;
