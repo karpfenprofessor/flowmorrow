@@ -11,24 +11,33 @@ from flowmorrow.storage.database import Database
 
 
 class FaviconTests(unittest.TestCase):
-    def test_activity_curve_is_served_with_centered_zoom(self):
+    def test_activity_curve_matches_logo_wave(self):
         with TemporaryDirectory() as directory:
             database = Database(directory)
             try:
                 app = create_app(database)
-                response = app.server.test_client().get("/assets/curve.svg")
+                curve_response = app.server.test_client().get("/assets/curve.svg")
+                logo_response = app.server.test_client().get("/assets/logo.svg")
                 try:
-                    self.assertEqual(response.status_code, 200)
-                    svg = ElementTree.fromstring(response.data)
-                    self.assertEqual(svg.attrib["viewBox"], "0 0 64 64")
-                    curve = svg.find("{http://www.w3.org/2000/svg}path")
+                    self.assertEqual(curve_response.status_code, 200)
+                    self.assertEqual(logo_response.status_code, 200)
+                    curve_svg = ElementTree.fromstring(curve_response.data)
+                    logo_svg = ElementTree.fromstring(logo_response.data)
+                    self.assertEqual(curve_svg.attrib["viewBox"], "0 0 64 64")
+                    curve = curve_svg.find("{http://www.w3.org/2000/svg}path")
+                    logo = logo_svg.find("{http://www.w3.org/2000/svg}path")
                     self.assertIsNotNone(curve)
+                    self.assertIsNotNone(logo)
+                    self.assertEqual(curve.attrib["d"], logo.attrib["d"])
                     self.assertEqual(
                         curve.attrib["transform"],
-                        "translate(32 32) scale(1.5) translate(-32 -32)",
+                        "translate(32 32) scale(1.6) translate(-23.5 -23.5)",
                     )
+                    self.assertEqual(curve.attrib["stroke-width"], logo.attrib["stroke-width"])
+                    self.assertEqual(curve.attrib["stroke-linecap"], "round")
                 finally:
-                    response.close()
+                    curve_response.close()
+                    logo_response.close()
             finally:
                 database.close()
 
