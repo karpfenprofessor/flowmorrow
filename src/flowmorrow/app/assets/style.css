@@ -20,13 +20,27 @@ body {
     padding: 10px 20px;
 }
 
+#main-tabs {
+    position: sticky;
+    top: var(--header-height, 60px);
+    z-index: 9;
+    background: white;
+}
+
 .model-subtabs {
     width: 100%;
 }
 
 #model-tabs, #forecast-tabs {
+    position: sticky;
+    top: calc(var(--header-height, 60px) + var(--main-tabs-height, 42px));
+    z-index: 8;
     width: calc(100% / 3);
     margin: 0 auto;
+}
+
+#forecast-tabs {
+    margin-right: 0;
 }
 
 .preparation-panel {

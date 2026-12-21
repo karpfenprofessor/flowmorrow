@@ -60,8 +60,15 @@ class BrowserTests(unittest.TestCase):
                     model = page.locator("#main-tabs .tab").filter(has_text="Model")
                     for width in (1440, 390):
                         page.set_viewport_size({"width": width, "height": 900})
+                        forecast = page.locator("#main-tabs .tab").filter(has_text="Forecast")
+                        forecast.click()
+                        weather = page.locator("#forecast-tabs .tab")
+                        expect(weather).to_have_text("Weather")
+                        for dimension in ("x", "width"):
+                            self.assertAlmostEqual(weather.bounding_box()[dimension],
+                                                   forecast.bounding_box()[dimension], delta=1)
                         model.click()
-                        submenu = page.locator(".model-subtabs")
+                        submenu = page.locator("#model-tabs")
                         expect(submenu).to_be_visible()
                         parent_box = model.bounding_box()
                         submenu_box = page.locator("#model-tabs").bounding_box()
@@ -75,7 +82,15 @@ class BrowserTests(unittest.TestCase):
                             expect(tab).to_have_class(re.compile(r"\bmodel-subtab--selected\b"))
                             if label == "Preparation":
                                 expect(page.locator("#preparation-measurements")).to_be_visible()
-                                expect(page.locator("#preparation-chart")).to_have_count(0)
+                                page.evaluate("window.scrollTo(0, 400)")
+                                self.assertGreater(page.evaluate("window.scrollY"), 100)
+                                header = page.locator(".app-header").bounding_box()
+                                main = page.locator("#main-tabs").bounding_box()
+                                sub = page.locator("#model-tabs").bounding_box()
+                                self.assertAlmostEqual(main["y"], header["height"], delta=1)
+                                self.assertAlmostEqual(sub["y"], main["y"] + main["height"], delta=1)
+                                page.evaluate("window.scrollTo(0, 0)")
+                                expect(page.locator("#preparation-chart")).to_be_visible()
                                 table = page.locator("#preparation-measurements")
                                 expect(table).to_contain_text("2024-01-05")
                                 expect(table.locator("th.dash-filter")).to_have_count(0)

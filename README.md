@@ -20,6 +20,8 @@ Open <http://127.0.0.1:8050>. Stop with `Ctrl+C`. No API key is required.
 Discovery, downloads and map tiles need internet access; charts of stored data
 and dataset preparation work offline.
 
+The main menu and the active tab’s submenu stay below the header as you scroll.
+
 ## Explore historical measurements
 
 1. Choose **Gail** or **Isel**. On the first visit, Flowmorrow discovers stations
