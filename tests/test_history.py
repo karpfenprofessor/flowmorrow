@@ -347,6 +347,45 @@ class StorageSyncTests(unittest.TestCase):
             "SELECT * FROM discovery_events WHERE run_id=?", [run_id]), [])
         self.assertTrue(self.db.query("SELECT * FROM discovery_events"))
 
+    def test_discovery_log_includes_station_context_and_measurements(self):
+        messages = "\n".join(row["message"] for row in self.db.query(
+            "SELECT message FROM discovery_events ORDER BY created_at, rowid"))
+        self.assertIn("Found 2 stations", messages)
+        self.assertIn("Station 1 (HZB 1, Tributary)", messages)
+        self.assertIn("1 measurement series available: Discharge (daily, m³/s)", messages)
+        self.assertIn("Station 2 (HZB 2, Tributary)", messages)
+        self.assertIn("0 measurement series available (none offered)", messages)
+
+    def test_download_date_range_is_kept_per_item_including_gap_dates(self):
+        self.manager.sync_now()
+        original = self.db.query("SELECT * FROM sync_items WHERE series_id IS NOT NULL")[0]
+        self.assertEqual(original["first_day"], date(2023, 1, 1))
+        self.assertEqual(original["last_day"], date(2024, 1, 1))
+        self.client.body = csv_body(rows=["01.06.2024 00:00:00;3"])
+        self.manager.sync_now()
+        saved = self.db.query("SELECT * FROM sync_items WHERE id=?", [original["id"]])[0]
+        self.assertEqual(saved["first_day"], original["first_day"])
+        self.assertEqual(saved["last_day"], original["last_day"])
+        latest = self.db.query("""
+            SELECT * FROM sync_items WHERE series_id IS NOT NULL ORDER BY started_at DESC LIMIT 1
+        """)[0]
+        self.assertEqual(latest["first_day"], date(2024, 6, 1))
+        self.assertEqual(latest["last_day"], date(2024, 6, 1))
+
+    def test_existing_sync_items_get_nullable_date_columns_without_losing_logs(self):
+        self.manager.sync_now()
+        original = self.db.query("SELECT * FROM sync_items")
+        self.db.execute("ALTER TABLE sync_items DROP COLUMN first_day")
+        self.db.execute("ALTER TABLE sync_items DROP COLUMN last_day")
+        self.db.close()
+        self.db = Database(self.temp.name)
+        self.addCleanup(self.db.close)
+        migrated = self.db.query("SELECT * FROM sync_items")
+        self.assertEqual(len(migrated), len(original))
+        for item in migrated:
+            old = next(row for row in original if row["id"] == item["id"])
+            self.assertEqual(item, dict(old, first_day=None, last_day=None))
+
     def test_reload_rejects_unsupported_river_without_deleting_data(self):
         self.manager.sync_now()
         with self.assertRaises(ValueError):

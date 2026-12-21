@@ -1,5 +1,6 @@
 """Offline sync history presentation and polling regression tests."""
 
+import json
 import unittest
 from tempfile import TemporaryDirectory
 
@@ -48,6 +49,36 @@ class SyncHistoryTests(unittest.TestCase):
         self.assertIn("No syncs yet", text(result[14]))
         self.assertFalse(any("sync-history-panel.open" in key for key in self.app.callback_map))
 
+    def test_sync_log_has_readable_measurements_download_range_and_duration(self):
+        self.sync()
+        self.db.execute("""
+            UPDATE sync_items SET started_at='2026-12-21T12:00:00+00:00',
+                finished_at='2026-12-21T12:00:05+00:00'
+        """)
+        log = self.refresh(0, None, [], None, None, 0)[5]
+        for expected in ("Station 1 (HZB 1)", "Catalogue check: success",
+                         "Discharge (daily, m³/s): success", "4 new; 0 revised; 4 rows parsed",
+                         "downloaded dates 2023-01-01 → 2024-01-01", "duration: 5s"):
+            self.assertIn(expected, log)
+        self.assertNotIn("Q-Tagesmittel", log)
+
+    def test_failed_or_running_download_does_not_claim_a_downloaded_range(self):
+        self.sync()
+        self.client.fail = True
+        self.manager.sync_now()
+        log = self.refresh(0, None, [], None, None, 0)[5]
+        self.assertIn("Discharge (daily, m³/s): failed", log)
+        self.assertIn("Error: CSV not downloadable", log)
+        self.assertNotIn("downloaded dates", log)
+        self.assertNotIn("rows parsed", log)
+        self.db.execute("""
+            UPDATE sync_items SET status='running', finished_at=NULL
+            WHERE run_id=(SELECT id FROM sync_runs ORDER BY started_at DESC LIMIT 1)
+        """)
+        log = self.refresh(0, None, [], None, None, 0)[5]
+        self.assertIn("duration: In progress", log)
+        self.assertNotIn("downloaded dates", log)
+
     def test_run_details_and_counts_exclude_catalogue_checks(self):
         self.sync()
         result = self.refresh(0, None, [], None, None, 0)
@@ -65,7 +96,7 @@ class SyncHistoryTests(unittest.TestCase):
     def test_unchanged_poll_does_not_replace_history(self):
         self.sync()
         first = self.refresh(0, None, [], None, None, 0)
-        second = self.refresh(1, None, [], None, None, 0, first[15])
+        second = self.refresh(1, None, [], None, None, 0, json.loads(json.dumps(first[15])))
         self.assertIs(second[4], no_update)
         self.assertIs(second[14], no_update)
         self.assertIs(second[15], no_update)

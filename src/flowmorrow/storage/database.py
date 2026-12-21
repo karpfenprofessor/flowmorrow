@@ -64,6 +64,9 @@ class Database:
         # Additive migration for databases created before user-controlled syncing.
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS sync_enabled BOOLEAN DEFAULT false")
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS catalog_available BOOLEAN DEFAULT true")
+        # Keep each download's date range, rather than borrowing current stored coverage.
+        self.connection.execute("ALTER TABLE sync_items ADD COLUMN IF NOT EXISTS first_day DATE")
+        self.connection.execute("ALTER TABLE sync_items ADD COLUMN IF NOT EXISTS last_day DATE")
         # A local process restart cannot resume its old worker.
         self.connection.execute("""
             UPDATE sync_runs SET status='interrupted', finished_at=?, message=?
@@ -297,9 +300,10 @@ class Database:
         return item_id
 
     def finish_item(self, item_id, status, error=None, inserted=0, updated=0,
-                    row_count=0, checksum=None, archive_path=None):
+                    row_count=0, checksum=None, archive_path=None, first_day=None, last_day=None):
         self.execute("""
             UPDATE sync_items SET finished_at=?, status=?, error=?, inserted=?,
-                updated=?, row_count=?, checksum=?, archive_path=? WHERE id=?
+                updated=?, row_count=?, checksum=?, archive_path=?, first_day=?, last_day=?
+            WHERE id=?
         """, [now(), status, error, inserted, updated, row_count, checksum,
-              str(archive_path) if archive_path else None, item_id])
+              str(archive_path) if archive_path else None, first_day, last_day, item_id])
