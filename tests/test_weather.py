@@ -536,10 +536,10 @@ class WeatherStorageTests(unittest.TestCase):
         markers = lambda figure: {sid: (trace.marker.color, trace.marker.size)
                                   for trace in figure.data for sid in trace.customdata}
         self.assertEqual(markers(before), {
-            "1": ("#9ca3af", 8), "2": ("#9ca3af", 8), "geosphere:1": ("#9ca3af", 8),
+            "1": ("#9ca3af", 10), "2": ("#9ca3af", 10), "geosphere:1": ("#9ca3af", 10),
         })
         self.assertEqual(markers(after), {
-            "1": ("#0072B2", 14), "2": ("#9ca3af", 8), "geosphere:1": ("#15803D", 14),
+            "1": ("#0072B2", 14), "2": ("#9ca3af", 10), "geosphere:1": ("#15803D", 14),
         })
         self.assertEqual(before.layout.map, after.layout.map)
         self.assertEqual(before.layout.uirevision, after.layout.uirevision)
@@ -595,7 +595,12 @@ class WeatherStorageTests(unittest.TestCase):
             stations, [], "gail", ["gail:geosphere:1"])
         weather = next(trace for trace in figure.data if trace.name == "Weather · selected")
         self.assertEqual(list(weather.customdata), ["geosphere:1"])
-        self.assertIn("GeoSphere 1", weather.text[0])
+        station = next(s for s in stations if s["id"] == "geosphere:1")
+        self.assertEqual(weather.text[0], (
+            f"Station: {station['name']}<br>GeoSphere ID: 1"
+            f"<br>Status: {station['status']}"
+            f"<br>Available measurements: {station.get('measurements') or 'not verified'}"
+        ))
         result, _label = self.callback(app, "discharge-chart.figure")(
             [], "precipitation", "2024-01-01", "2024-01-03",
             {"river": "gail", "latest": "2024-01-03"}, stations, "gail", ["gail:geosphere:1"])

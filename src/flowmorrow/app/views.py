@@ -64,16 +64,17 @@ def station_map(stations, selected, river="gail"):
             mode="markers", name=f"{kind.capitalize()} · {status}",
             customdata=[s["id"] for s in group],
             marker={"color": color if status == "selected" else UNSELECTED_COLOR,
-                    "size": 14 if status == "selected" else 8, "symbol": "circle"},
+                    "size": 14 if status == "selected" else 10, "symbol": "circle"},
             text=[
-                (f"{s['name']} · Weather<br>GeoSphere {s['id'].split(':')[-1]}"
+                (f"Station: {s['name']}<br>GeoSphere ID: {s['id'].split(':')[-1]}"
+                 f"<br>Status: {s['status']}"
+                 f"<br>Available measurements: {s.get('measurements') or 'not verified'}"
                  if kind == "weather" else
-                 f"{s['name']} · {s['watercourse']}<br>HZB {s['id']}")
-                + f"{' · closed' if s['closed'] else ''}<br>"
-                + (f"Measurements: {s.get('measurements') or 'not verified'}" if kind == "weather" else
-                   f"Discharge: {s['first_discharge'] or '—'} → {s['last_discharge'] or '—'}")
-                + f"<br>Selection: {status}"
-                f"<br>Status: {s['status']}" for s in group
+                 f"{s['name']} · {s['watercourse']}<br>HZB {s['id']}"
+                 f"{' · closed' if s['closed'] else ''}<br>"
+                 f"Discharge: {s['first_discharge'] or '—'} → {s['last_discharge'] or '—'}"
+                 f"<br>Selection: {status}"
+                 f"<br>Status: {s['status']}") for s in group
             ],
             hovertemplate="%{text}<extra></extra>",
         ))
