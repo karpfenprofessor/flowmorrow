@@ -20,6 +20,80 @@ from test_history import series, station
 from test_weather import weather_station
 
 
+class PreparationUnitTests(unittest.TestCase):
+    def test_common_range_is_inclusive_overlap_not_complete_day_intersection(self):
+        rows = [
+            {"id": "discharge", "first_day": "2024-01-01", "last_day": "2024-01-04"},
+            {"id": "level", "first_day": "2024-01-02", "last_day": "2024-01-04"},
+        ]
+        self.assertEqual(common_range(rows, ["discharge", "level"]),
+                         (date(2024, 1, 2), date(2024, 1, 4)))
+        self.assertEqual(common_range(rows, ["discharge"]),
+                         (date(2024, 1, 1), date(2024, 1, 4)))
+
+    def test_prepared_figure_assigns_multiple_measurements_and_preserves_gaps(self):
+        rows = [
+            {"series_id": "discharge", "station_name": "Station 1", "parameter": "discharge",
+             "unit": "m³/s", "day": date(2024, 1, day), "value": value}
+            for day, value in [(2, None), (3, None), (4, 5)]
+        ]
+        rows.append({"series_id": "level", "station_name": "Station 1", "parameter": "water_level",
+                     "unit": "cm", "day": date(2024, 1, 2), "value": 20})
+        figure = prepared_chart(rows, ["discharge", "level"], ["level"],
+                                "2024-01-02", "2024-01-04", "gail:run")
+        self.assertEqual([trace.yaxis for trace in figure.data], ["y", "y", "y2"])
+        self.assertEqual(list(figure.data[0].y), [None, None, 5])
+        self.assertTrue(all(trace.connectgaps is False for trace in figure.data))
+        self.assertEqual(figure.layout.yaxis.title.text, "m³/s / cm")
+        self.assertEqual(figure.layout.yaxis2.title.text, "cm")
+        self.assertEqual(figure.layout.yaxis2.side, "right")
+        self.assertEqual(figure.layout.yaxis2.overlaying, "y")
+        right_only = prepared_chart(rows, [], ["level"], "2024-01-02", "2024-01-04")
+        self.assertEqual([trace.yaxis for trace in right_only.data], ["y2"])
+        self.assertIn("Select prepared", prepared_chart([], [], [], None, None)
+                      .layout.annotations[0].text)
+
+    def test_category_filters_union_station_kinds_and_empty_means_all(self):
+        rows = [
+            {"id": "water-q", "kind": "water", "parameter": "discharge"},
+            {"id": "water-level", "kind": "water", "parameter": "water_level"},
+            {"id": "weather-rain", "kind": "weather", "parameter": "precipitation"},
+            {"id": "weather-temp", "kind": "weather", "parameter": "air_temperature"},
+        ]
+        self.assertEqual(filter_measurements(rows, [], []), rows)
+        self.assertEqual(filter_measurements(rows, ["discharge"], []), rows[:1])
+        self.assertEqual(filter_measurements(rows, [], ["precipitation"]), rows[2:3])
+        self.assertEqual(filter_measurements(rows, ["discharge"], ["precipitation"]),
+                         [rows[0], rows[2]])
+        self.assertEqual(filter_measurements(rows, ["discharge", "water_level"], []), rows[:2])
+        self.assertEqual(filter_measurements(rows, ["precipitation"], []), [])
+
+    def test_filter_changes_keep_hidden_selections_and_visible_uncheck_does_not_remove_hidden(self):
+        rows = [
+            {"id": "gail:discharge", "series_id": "discharge", "kind": "water",
+             "parameter": "discharge"},
+            {"id": "gail:level", "series_id": "level", "kind": "water", "parameter": "water_level"},
+        ]
+        ids = ["gail:discharge", "gail:level"]
+        context = {"river": "gail", "rows": rows, "selected_ids": ids}
+        visible = filter_measurements(rows, ["water_level"], [])
+        self.assertEqual(retained_selection(rows, rows, ids, context, "gail", False), ids)
+        self.assertEqual(retained_selection(rows, visible, [], context, "gail", True), ids[:1])
+        self.assertEqual(retained_selection(rows, visible, [], context, "isel", False), [])
+        self.assertEqual(selected_inputs(rows, ids, context, "gail"), ["discharge", "level"])
+
+    def test_table_rows_expose_measurement_dates_counts_and_unit(self):
+        measurement = {
+            "id": "discharge", "parameter": "discharge", "first_day": "2024-01-01",
+            "last_day": "2024-01-04", "valid_count": 2, "missing_count": 2,
+            "unit": "m³/s", "missing_percentage": 50,
+        }
+        self.assertEqual(table_rows([measurement], "gail"), [{
+            **measurement, "id": "gail:discharge", "series_id": "discharge",
+            "measurement": "Daily mean discharge",
+        }])
+
+
 class PreparationTests(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
@@ -35,10 +109,11 @@ class PreparationTests(unittest.TestCase):
         self.db.save_series("1", [self.daily, self.level, self.empty, self.monthly])
         self.db.save_series("2", [series("2")])
         self.db.apply_selection(["1"], "gail")
-        for day, value in [(1, 0), (2, None), (4, 5), (5, float("nan")), (6, float("inf"))]:
-            self.insert(self.daily["id"], f"2024-01-{day:02}", value)
-        for day in (2, 3, 4):
-            self.insert("level", f"2024-01-{day:02}", day * 10)
+        with self.db.transaction():
+            for day, value in [(1, 0), (2, None), (4, 5), (5, float("nan")), (6, float("inf"))]:
+                self.insert(self.daily["id"], f"2024-01-{day:02}", value)
+            for day in (2, 3, 4):
+                self.insert("level", f"2024-01-{day:02}", day * 10)
 
     def insert(self, sid, day, value):
         self.db.execute("""
@@ -64,8 +139,9 @@ class PreparationTests(unittest.TestCase):
             "parameter": "precipitation", "unit": "mm",
         }])
         self.db.apply_selection(["1", "geosphere:1"], "gail")
-        for day in (1, 2, 4):
-            self.insert("rain", f"2024-01-{day:02}", day)
+        with self.db.transaction():
+            for day in (1, 2, 4):
+                self.insert("rain", f"2024-01-{day:02}", day)
 
     def test_metrics_use_finite_values_and_exclude_monthly_and_unchecked_stations(self):
         rows = {row["id"]: row for row in self.db.daily_measurements()}
@@ -77,13 +153,6 @@ class PreparationTests(unittest.TestCase):
         self.assertIsNone(rows["empty"]["first_day"])
         self.assertIsNone(rows["empty"]["missing_count"])
         self.assertEqual(self.db.daily_measurements("isel"), [])
-
-    def test_common_range_is_inclusive_overlap_not_complete_day_intersection(self):
-        rows = self.db.daily_measurements()
-        self.assertEqual(common_range(rows, [self.daily["id"], "level"]),
-                         (date(2024, 1, 2), date(2024, 1, 4)))
-        self.assertEqual(common_range(rows, [self.daily["id"]]),
-                         (date(2024, 1, 1), date(2024, 1, 4)))
 
     def test_invalid_empty_unavailable_monthly_and_wrong_river_inputs_are_rejected(self):
         for ids, river in [([], "gail"), (["empty"], "gail"), (["monthly"], "gail"),
@@ -201,24 +270,6 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(self.db.prepared_chart_series(["level"], None, None), [])
         self.assertEqual(len(self.db.prepared_chart_series(
             ["level"], "2024-01-03", "2024-01-03", "isel")), 1)
-
-    def test_prepared_figure_assigns_multiple_measurements_and_preserves_gaps(self):
-        self.db.prepare_measurements([self.daily["id"], "level"])
-        rows = self.db.prepared_chart_series(
-            [self.daily["id"], "level"], "2024-01-02", "2024-01-04")
-        figure = prepared_chart(rows, [self.daily["id"], "level"], ["level"],
-                                "2024-01-02", "2024-01-04", "gail:run")
-        self.assertEqual([trace.yaxis for trace in figure.data], ["y", "y", "y2"])
-        self.assertEqual(list(figure.data[0].y), [None, None, 5])
-        self.assertTrue(all(trace.connectgaps is False for trace in figure.data))
-        self.assertEqual(figure.layout.yaxis.title.text, "m³/s / cm")
-        self.assertEqual(figure.layout.yaxis2.title.text, "cm")
-        self.assertEqual(figure.layout.yaxis2.side, "right")
-        self.assertEqual(figure.layout.yaxis2.overlaying, "y")
-        right_only = prepared_chart(rows, [], ["level"], "2024-01-02", "2024-01-04")
-        self.assertEqual([trace.yaxis for trace in right_only.data], ["y2"])
-        self.assertIn("Select prepared", prepared_chart([], [], [], None, None)
-                      .layout.annotations[0].text)
 
     def test_chart_controls_refresh_on_success_retain_valid_choices_and_reset_rivers(self):
         self.add_weather()
@@ -395,32 +446,6 @@ class PreparationTests(unittest.TestCase):
                                "gail", None, 0)[0])
         self.assertEqual(self.db.enabled_ids(), ["1"])
 
-    def test_category_filters_union_station_kinds_and_empty_means_all(self):
-        rows = [
-            {"id": "water-q", "kind": "water", "parameter": "discharge"},
-            {"id": "water-level", "kind": "water", "parameter": "water_level"},
-            {"id": "weather-rain", "kind": "weather", "parameter": "precipitation"},
-            {"id": "weather-temp", "kind": "weather", "parameter": "air_temperature"},
-        ]
-        self.assertEqual(filter_measurements(rows, [], []), rows)
-        self.assertEqual(filter_measurements(rows, ["discharge"], []), rows[:1])
-        self.assertEqual(filter_measurements(rows, [], ["precipitation"]), rows[2:3])
-        self.assertEqual(filter_measurements(rows, ["discharge"], ["precipitation"]),
-                         [rows[0], rows[2]])
-        self.assertEqual(filter_measurements(rows, ["discharge", "water_level"], []), rows[:2])
-        self.assertEqual(filter_measurements(rows, ["precipitation"], []), [])
-
-    def test_filter_changes_keep_hidden_selections_and_visible_uncheck_does_not_remove_hidden(self):
-        rows = table_rows(self.db.daily_measurements(), "gail")
-        ids = [f"gail:{self.daily['id']}", "gail:level"]
-        context = {"river": "gail", "rows": rows, "selected_ids": ids}
-        visible = filter_measurements(rows, ["water_level"], [])
-        self.assertEqual(retained_selection(rows, rows, ids, context, "gail", False), ids)
-        self.assertEqual(retained_selection(rows, visible, [], context, "gail", True), ids[:1])
-        self.assertEqual(retained_selection(rows, visible, [], context, "isel", False), [])
-        self.assertEqual(selected_inputs(context["rows"], context["selected_ids"], context, "gail"),
-                         [self.daily["id"], "level"])
-
     def test_start_uses_all_checked_inputs_even_when_some_are_hidden(self):
         app = create_app(self.db)
         rows = table_rows(self.db.daily_measurements(), "gail")
@@ -433,13 +458,6 @@ class PreparationTests(unittest.TestCase):
         start.assert_called_once_with([self.daily["id"], "level"], "gail")
         self.assertEqual(request["run_id"], "run-id")
         self.assertEqual(error, "")
-
-    def test_filter_table_exposes_dates_counts_and_unit_without_a_graph(self):
-        rows = table_rows(self.db.daily_measurements(), "gail")
-        row = next(row for row in rows if row["series_id"] == self.daily["id"])
-        self.assertEqual(row["measurement"], "Daily mean discharge")
-        self.assertEqual((row["first_day"], row["last_day"]), ("2024-01-01", "2024-01-04"))
-        self.assertEqual((row["unit"], row["missing_percentage"]), ("m³/s", 50))
 
 
 if __name__ == "__main__":

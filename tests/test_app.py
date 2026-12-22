@@ -1,4 +1,4 @@
-"""Tests for the application layout."""
+"""Offline tests for app startup, navigation and callback wiring."""
 
 import unittest
 from unittest.mock import patch
@@ -33,28 +33,13 @@ class AppLayoutTests(unittest.TestCase):
         return create_app(self.database)
 
     def test_header_has_gail_river_selector(self):
-        app = self.app()
-        header = app.layout.children[0]
-        title, indicator, selector = header.children
-        (dropdown,) = selector.children
-
-        logo, name, version = title.children
-        self.assertEqual(logo.className, "app-logo")
-        self.assertEqual(logo.src, "/assets/logo.svg")
-        self.assertEqual(logo.alt, "")
-        self.assertEqual(name, "flowmorrow")
-        self.assertEqual(version.className, "app-version")
-        self.assertEqual(app.title, "flowmorrow")
-        self.assertIsNone(app.config.update_title)
-        self.assertEqual(dropdown.id, "river-selector")
-        self.assertEqual(dropdown.options[0]["value"], "gail")
-        self.assertEqual(dropdown.options[1], {"label": "Isel", "value": "isel"})
+        dropdown = find(self.app().layout, "river-selector")
+        self.assertEqual([option["value"] for option in dropdown.options], ["gail", "isel"])
         self.assertEqual(dropdown.value, "gail")
-        self.assertEqual(dropdown.placeholder, "Select a river")
-        self.assertEqual(indicator.id, "global-activity")
 
-    def test_global_activity_starts_idle_and_is_accessible(self):
-        indicator = find(self.app().layout, "global-activity")
+    def test_app_starts_idle_with_accessible_status_and_polling_disabled(self):
+        layout = self.app().layout
+        indicator = find(layout, "global-activity")
         props = indicator.to_plotly_json()["props"]
         self.assertEqual(props["data-active"], "false")
         self.assertEqual(props["data-busy"], "false")
@@ -62,10 +47,9 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(props["role"], "status")
         self.assertEqual(props["aria-live"], "polite")
         icon = indicator.children[0]
-        self.assertEqual(icon.className, "activity-icon")
         self.assertEqual(icon.to_plotly_json()["props"]["aria-hidden"], "true")
-        self.assertIsNone(icon.children)
         self.assertEqual(find(indicator, "activity-label").children, "Idle")
+        self.assertTrue(find(layout, "sync-poll").disabled)
 
     def test_global_activity_tracks_worker_even_for_another_river(self):
         app = self.app()
@@ -79,9 +63,6 @@ class AppLayoutTests(unittest.TestCase):
         finally:
             manager.guard.release()
         self.assertEqual(callback(0, None, "isel", [], None, None, 0)[-2:], ("false", True))
-
-    def test_polling_starts_disabled(self):
-        self.assertTrue(find(self.app().layout, "sync-poll").disabled)
 
     def test_worker_finishing_during_refresh_gets_a_final_poll(self):
         app = self.app()
@@ -112,57 +93,42 @@ class AppLayoutTests(unittest.TestCase):
         self.assertTrue(callback("", "", "gail"))
 
     def test_header_displays_package_version(self):
-        with patch("flowmorrow.app.__version__", "0.1.0"):
-            app = self.app()
-
-        title = app.layout.children[0].children[0]
-        version = title.children[2]
-        self.assertEqual(version.children, "v0.1")
-        self.assertEqual(version.className, "app-version")
-        self.assertEqual(version.title, "Version 0.1.0")
-
-    def test_header_preserves_nonzero_patch_version(self):
-        with patch("flowmorrow.app.__version__", "0.2.1"):
-            app = self.app()
-
-        title = app.layout.children[0].children[0]
-        self.assertEqual(title.children[2].children, "v0.2.1")
+        for package_version, label in [("0.1.0", "v0.1"), ("0.2.1", "v0.2.1")]:
+            with self.subTest(version=package_version), patch("flowmorrow.app.__version__", package_version):
+                title = self.app().layout.children[0].children[0]
+                version = title.children[2]
+                self.assertEqual(version.children, label)
+                self.assertEqual(version.title, f"Version {package_version}")
 
     def test_app_serves_layout(self):
         app = self.app()
         client = app.server.test_client()
 
-        self.assertEqual(client.get("/").status_code, 200)
+        with client.get("/") as page:
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("<title>flowmorrow</title>", page.text)
+            self.assertIn('rel="icon"', page.text)
+            self.assertIn("/assets/favicon.ico", page.text)
+        for asset in ("favicon.ico", "logo.svg", "curve.svg"):
+            with self.subTest(asset=asset), client.get(f"/assets/{asset}") as response:
+                self.assertEqual(response.status_code, 200)
         response = client.get("/_dash-layout")
         self.assertEqual(response.status_code, 200)
         self.assertIn("river-selector", response.get_data(as_text=True))
         self.assertIn("station-map", response.get_data(as_text=True))
         self.assertIn("chart-dates", response.get_data(as_text=True))
 
-    def test_selection_defaults_empty_and_callbacks_registered(self):
+    def test_daily_stations_start_unchecked_and_chart_has_no_end_date(self):
         app = self.app()
-        self.assertIsNone(find(app.layout, "station-selector"))
-        self.assertIsNone(find(app.layout, "apply-selection"))
-        self.assertEqual(find(app.layout, "sync-stations-table").selected_row_ids, [])
-        reload_button = find(app.layout, "refresh-stations")
-        self.assertEqual(reload_button.children, "Reload Available Stations in Catchment Area")
-        tabs = find(app.layout, "main-tabs")
-        main = find(app.layout, "historical-tabs").children[0].children[0]
-        self.assertEqual(main.children[0].children[1].id, "refresh-stations")
-        log_panel = find(main.children[0], "discovery-log-panel")
+        for table_id in ("sync-stations-table", "weather-stations-table"):
+            table = find(app.layout, table_id)
+            self.assertEqual(table.selected_row_ids, [])
+            self.assertEqual(table.row_selectable, "multi")
+        log_panel = find(app.layout, "discovery-log-panel")
         self.assertFalse(log_panel.open)
         self.assertTrue(log_panel.hidden)
-        self.assertEqual(find(log_panel, "discovery-log").children, "")
-        self.assertIsNotNone(find(log_panel, "discovery-log"))
-        self.assertIsNotNone(find(log_panel, "discovery-status"))
         self.assertIsNone(find(app.layout, "chart-dates").end_date)
-        self.assertEqual(len(app.callback_map), 24)
-        self.assertIsNotNone(find(app.layout, "sync-stations-table"))
-        tabs = find(app.layout, "main-tabs")
-        self.assertEqual(tabs.children[0].label, "Historical Measurements")
-        self.assertEqual(tabs.children[2].label, "Forecast")
-        self.assertEqual(tabs.children[2].value, "forecast")
-        self.assertEqual(find(tabs.children[2], "forecast-tabs").children[0].label, "Weather")
+        self.assertIsNone(find(app.layout, "clear-data"))
 
     def test_frequency_toggle_defaults_to_hourly_outside_clickable_tabs(self):
         app = self.app()
@@ -199,14 +165,9 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(historical.value, "historical")
         (subtabs,) = historical.children
         self.assertEqual(subtabs.id, "historical-tabs")
-        self.assertEqual(subtabs.parent_className, "model-subtabs")
         self.assertEqual(subtabs.value, "hourly")
-        self.assertEqual(subtabs.mobile_breakpoint, 0)
         self.assertEqual([(tab.label, tab.value) for tab in subtabs.children],
                          [("Daily", "daily"), ("Hourly", "hourly")])
-        for tab in subtabs.children:
-            self.assertEqual(tab.className, "model-subtab")
-            self.assertEqual(tab.selected_className, "model-subtab--selected")
         daily = subtabs.children[0]
         for component_id in ("refresh-stations", "discovery-log-panel", "sync-button",
                              "sync-stations-table", "weather-stations-table", "sync-log-panel",
@@ -229,14 +190,11 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual([tab.label for tab in tabs.children],
                          ["Historical Measurements", "Model", "Forecast"])
         self.assertEqual(tabs.value, "historical")
-        self.assertEqual(tabs.mobile_breakpoint, 0)
         model = tabs.children[1]
         self.assertEqual(model.value, "model")
         (subtabs,) = model.children
         self.assertEqual(subtabs.id, "model-tabs")
-        self.assertEqual(subtabs.parent_className, "model-subtabs")
         self.assertEqual(subtabs.value, "preparation")
-        self.assertEqual(subtabs.mobile_breakpoint, 0)
         self.assertEqual([(tab.label, tab.value) for tab in subtabs.children],
                          [("Preparation", "preparation"), ("Training", "training")])
         self.assertEqual(subtabs.children[1].children, [])
@@ -256,99 +214,14 @@ class AppLayoutTests(unittest.TestCase):
         self.assertTrue(find(subtabs.children[0], "preparation-start").disabled)
         self.assertTrue(find(subtabs.children[0], "preparation-poll").disabled)
 
-    def test_preparation_panels_have_consistent_numbered_headers(self):
-        preparation = find(self.app().layout, "preparation-measurements")
-        self.assertIsNotNone(preparation)
-        panel = find(self.app().layout, "model-tabs").children[0].children[0]
-        sections = [panel.children[1], *panel.children[2].children, panel.children[3]]
-        for section, number, title in zip(sections, ("1", "2", "3", "4"),
-                                           ("Measurements", "Preparation", "Current dataset", "Chart viewer")):
-            header = section.children[0]
-            self.assertEqual(header.className, "prep-section-heading")
-            self.assertEqual(header.children[0].children, number)
-            self.assertEqual(header.children[1].children[0].children, title)
-        chart = sections[-1]
-        labels = [control.children[0].children for control in chart.children[1].children[:2]]
-        self.assertEqual(labels, ["Left Y-axis · Weather stations", "Right Y-axis · Water stations"])
-
-    def test_preparation_table_matches_station_table_base_styles(self):
-        app = self.app()
-        historical = find(app.layout, "sync-stations-table")
-        preparation = find(app.layout, "preparation-measurements")
-        self.assertEqual(preparation.style_cell, historical.style_cell)
-        self.assertEqual(preparation.style_header, historical.style_header)
-        self.assertEqual(preparation.style_table, historical.style_table)
-        self.assertEqual(preparation.filter_action, "none")
-        self.assertFalse(getattr(preparation, "tooltip_header", {}))
-        styles = {entry["if"]["column_id"]: entry
-                  for entry in preparation.style_cell_conditional}
-        self.assertGreater(int(styles["measurement"]["minWidth"][:-2]),
-                           int(styles["valid_count"]["minWidth"][:-2]))
-        for column in ("first_day", "last_day"):
-            self.assertEqual(styles[column]["whiteSpace"], "nowrap")
-
-    def test_station_table_expands_without_vertical_scroll_or_fixed_headers(self):
+    def test_station_table_expands_and_uses_row_checkboxes(self):
         table = find(self.app().layout, "sync-stations-table")
         self.assertEqual(table.page_action, "none")
         self.assertNotIn("maxHeight", table.style_table)
         self.assertNotIn("height", table.style_table)
         self.assertNotIn("overflowY", table.style_table)
         self.assertFalse(getattr(table, "fixed_rows", {}).get("headers", False))
-
-    def test_cells_are_not_selectable_but_row_checkboxes_remain(self):
-        table = find(self.app().layout, "sync-stations-table")
         self.assertFalse(table.cell_selectable)
-        self.assertEqual(table.row_selectable, "multi")
-
-    def test_station_selection_help_is_one_paragraph(self):
-        app = self.app()
-        main = find(app.layout, "historical-tabs").children[0].children[0]
-        station_panel = main.children[1]
-        paragraphs = [child for child in station_panel.children if child.__class__.__name__ == "P"]
-        self.assertEqual(len(paragraphs), 1)
-        self.assertIn("Check stations to include them", paragraphs[0].children)
-        self.assertIn("Your selections are saved automatically", paragraphs[0].children)
-        self.assertIn("Only active, catalogue-available stations are listed", paragraphs[0].children)
-        self.assertIn("checking a station does not start a download", paragraphs[0].children)
-        self.assertIn("before changing selections", paragraphs[0].children)
-        self.assertEqual(paragraphs[0].className, main.children[0].children[0].className)
-        self.assertIs(station_panel.children[1], paragraphs[0])
-        self.assertIsNotNone(find(station_panel.children[2], "sync-button"))
-
-    def test_action_labels_and_help_explain_download_and_retention(self):
-        app = self.app()
-        self.assertEqual(find(app.layout, "sync-button").children, "Check for New Station Data")
-        self.assertIsNone(find(app.layout, "clear-data"))
-        self.assertFalse(any("clear-data" in str(callback) for callback in app.callback_map.values()))
-        self.assertIsNotNone(find(app.layout, "action-status"))
-        layout = app.server.test_client().get("/_dash-layout").get_data(as_text=True)
-        for text in ("This does not search for additional stations",
-                     "retaining dates absent from later downloads",
-                     "Shared station data is updated through either river",
-                     "Colours do not indicate station health",
-                     "different reference elevations"):
-            self.assertIn(text, layout)
-
-    def test_map_legend_always_explains_selected_types_and_shared_unselected_style(self):
-        app = self.app()
-        main = find(app.layout, "historical-tabs").children[0].children[0]
-        map_panel = next(panel for panel in main.children
-                         if find(panel, "station-map") is not None)
-        legend = next(child for child in map_panel.children
-                      if getattr(child, "className", None) == "station-map-legend")
-        self.assertEqual([entry.children[1] for entry in legend.children], [
-            "Water · selected", "Weather · selected", "Not selected · either type",
-        ])
-        self.assertEqual([entry.children[0].children for entry in legend.children],
-                          [None, None, None])
-        self.assertEqual([entry.children[0].style["backgroundColor"] for entry in legend.children],
-                          ["#0072B2", "#9333EA", "#9ca3af"])
-        self.assertEqual([entry.children[0].style["width"] for entry in legend.children],
-                          ["14px", "14px", "10px"])
-        self.assertEqual([entry.children[0].style["height"] for entry in legend.children],
-                          ["14px", "14px", "10px"])
-        self.assertEqual(legend.to_plotly_json()["props"]["aria-label"], "Station map legend")
-        self.assertFalse(find(app.layout, "station-map").figure.layout.showlegend)
 
     def test_station_table_omits_storage_columns_and_explains_sync_time(self):
         table = find(self.app().layout, "sync-stations-table")

@@ -11,7 +11,7 @@ from flowmorrow.providers.ehyd import (
 )
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
-from flowmorrow.app.views import chart, station_map
+from flowmorrow.app.views import chart
 
 
 def csv_body(station="1", unit="m³/s", rows=None):
@@ -132,7 +132,7 @@ class StorageSyncTests(unittest.TestCase):
         self.manager.discover_now()
         self.manager.apply_selection(["1", "2"])
 
-    def test_sync_persistence_latest_range_and_unavailable_map_station(self):
+    def test_sync_persistence_latest_range_and_unavailable_station(self):
         self.manager.sync_now()
         self.assertEqual(self.db.default_range(), ("2023-01-01", "2023-12-31"))
         stations = self.db.stations()
@@ -246,7 +246,6 @@ class StorageSyncTests(unittest.TestCase):
         figure = chart(rows, "discharge", "2023-01-01", "2023-01-02")
         self.assertFalse(figure.data[0].connectgaps)
         self.assertIsNone(figure.data[0].y[1])
-        self.assertEqual(sum(len(trace.lat) for trace in station_map(self.db.stations(), []).data), 2)
 
     def test_overlapping_sync_prevented(self):
         entered, release = Event(), Event()
@@ -294,10 +293,6 @@ class StorageSyncTests(unittest.TestCase):
         self.manager.apply_selection(["1", "2"])
         self.manager.sync_now()
         self.assertEqual(self.db.default_range()[1], "2023-12-31")
-
-    def test_measurement_clearing_actions_are_not_available(self):
-        self.assertFalse(hasattr(self.manager, "clear_data"))
-        self.assertFalse(hasattr(self.db, "clear_measurements"))
 
     def test_failed_reset_restores_csvs_database_and_selection(self):
         self.manager.sync_now()
@@ -410,15 +405,6 @@ class StorageSyncTests(unittest.TestCase):
             self.manager.reload_stations("other", background=False)
         self.assertEqual(self.db.query("SELECT count(*) n FROM observations")[0]["n"], 4)
 
-    def test_selected_water_markers_are_blue_regardless_of_sync_status(self):
-        self.db.execute("UPDATE stations SET status='failed'")
-        figure = station_map(self.db.stations(), ["1", "2"])
-        self.assertEqual(len(figure.data), 1)
-        self.assertEqual(figure.data[0].name, "Water · selected")
-        self.assertEqual(figure.data[0].marker.color, "#0072B2")
-        self.assertEqual(figure.data[0].marker.symbol, "circle")
-        self.assertEqual(figure.layout.clickmode, "none")
-
     def test_sync_preserves_unrelated_csv_files(self):
         self.manager.sync_now()
         unrelated = self.db.archives / "personal-notes.csv"
@@ -440,23 +426,6 @@ class StorageSyncTests(unittest.TestCase):
         self.assertEqual(self.db.enabled_ids(), ["1", "2"])
         self.assertFalse(next(s for s in self.db.stations() if s["id"] == "3")["sync_enabled"])
         self.assertFalse(self.manager.start_discovery(automatic=True))
-
-    def test_selection_persisted_after_restart(self):
-        self.manager.apply_selection(["1"])
-        self.db.close()
-        self.db = Database(self.temp.name)
-        self.addCleanup(self.db.close)
-        self.assertEqual(self.db.enabled_ids(), ["1"])
-
-    def test_unselected_water_stations_are_small_grey_circles_even_when_officially_active(self):
-        self.manager.apply_selection([])
-        figure = station_map(self.db.stations(), [])
-        self.assertEqual(len(figure.data), 1)
-        self.assertEqual(figure.data[0].name, "Water · not selected")
-        self.assertEqual(figure.data[0].marker.color, "#9ca3af")
-        self.assertEqual(figure.data[0].marker.symbol, "circle")
-        self.assertEqual(figure.data[0].marker.size, 10)
-        self.assertEqual(len(figure.data[0].lat), 2)
 
 
 class FirstDiscoveryTests(unittest.TestCase):

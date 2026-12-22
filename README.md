@@ -109,7 +109,20 @@ Plotly UI, `providers/` the API clients, and `storage/` the DuckDB layer.
 `tests/` contains the `unittest` suite. See [AGENTS.md](AGENTS.md) for the module
 map and data contracts.
 
-Run the default offline suite:
+For a quick smoke run while editing, check the provider parsers, app startup,
+resync, river-scoped persistence and preparation rollback:
+
+```powershell
+uv run --locked python -m unittest discover -s tests `
+  -k CSVTests -k WeatherProviderTests -k test_app_serves_layout `
+  -k test_idempotent_resync_corrections_and_latest_archive_only `
+  -k test_mixed_sync_is_idempotent_namespaced_and_preserves_quality_and_archives `
+  -k test_shared_station_and_independent_persisted_selections `
+  -k test_aligns_calendar_keeps_gaps_and_quality_metadata_without_touching_sources `
+  -k test_failed_publication_rolls_back_deletions_and_inserts
+```
+
+Run the full offline suite before merging:
 
 ```powershell
 uv run --locked python -m unittest discover -s tests -v
