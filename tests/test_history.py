@@ -414,6 +414,63 @@ class StorageSyncTests(unittest.TestCase):
         self.assertEqual(unrelated.read_text(), "Do not remove")
         self.assertEqual(len(list(self.db.archives.iterdir())), 2)
 
+    def test_sync_prunes_only_obsolete_generated_raw_files(self):
+        self.manager.sync_now()
+        current = next(self.db.archives.glob("*.csv"))
+        csv_orphan = self.db.archives / f"987-discharge-daily-{'a' * 64}.csv"
+        json_orphan = self.db.archives / f"geosphere-987-weather-daily-{'b' * 64}.json"
+        for path in (csv_orphan, json_orphan):
+            path.write_text("obsolete")
+        # A file named in historical logs alone does not need to be retained.
+        self.db.execute("UPDATE sync_items SET archive_path=? WHERE series_id IS NOT NULL",
+                        [str(csv_orphan)])
+        unrelated = self.db.archives / "personal-notes.csv"
+        unrelated.write_text("keep")
+        nested = self.db.archives / f"999-discharge-daily-{'c' * 64}.csv"
+        nested.mkdir()
+        (nested / "notes.txt").write_text("keep nested files")
+        self.manager.sync_now()
+        self.assertTrue(current.exists())
+        self.assertFalse(csv_orphan.exists())
+        self.assertFalse(json_orphan.exists())
+        self.assertEqual(unrelated.read_text(), "keep")
+        self.assertTrue((nested / "notes.txt").exists())
+        self.assertEqual(len(self.db.query("SELECT * FROM sync_runs")), 2)
+        self.assertTrue(self.db.query("SELECT * FROM sync_items WHERE archive_path=?",
+                                      [str(csv_orphan)]))
+
+    def test_failed_sync_keeps_current_file_but_cleans_obsolete_files(self):
+        self.manager.sync_now()
+        current = next(self.db.archives.glob("*.csv"))
+        original = current.read_bytes()
+        orphan = self.db.archives / f"987-water_level-daily-{'d' * 64}.csv"
+        orphan.write_text("obsolete")
+        self.client.fail = True
+        self.manager.sync_now()
+        self.assertEqual(current.read_bytes(), original)
+        self.assertFalse(orphan.exists())
+        self.assertEqual(self.db.query(
+            "SELECT status FROM sync_runs ORDER BY started_at DESC LIMIT 1")[0]["status"],
+            "partial")
+
+    def test_cleanup_keeps_other_river_and_deselected_series_files(self):
+        self.manager.sync_now()
+        first = next(self.db.archives.glob("*.csv"))
+        self.db.save_stations([station("3")], "isel")
+        self.db.save_series("3", [series("3")])
+        other = self.db.archives / f"3-discharge-daily-{'e' * 64}.csv"
+        other.write_text("other river")
+        self.db.execute("UPDATE series SET archive_path=?, available=false WHERE station_id='3'",
+                        [str(other)])
+        # No selected stations means no downloads, but orphan cleanup still runs.
+        self.manager.apply_selection([])
+        orphan = self.db.archives / f"987-discharge-daily-{'f' * 64}.csv"
+        orphan.write_text("obsolete")
+        self.manager.sync_now()
+        self.assertTrue(first.exists())
+        self.assertTrue(other.exists())
+        self.assertFalse(orphan.exists())
+
     def test_measurement_sync_never_discovers_stations(self):
         self.client.discover = Mock(side_effect=AssertionError("Must not discover during sync"))
         self.manager.sync_now()

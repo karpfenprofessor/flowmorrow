@@ -73,7 +73,6 @@ erDiagram
         VARCHAR parameter
         VARCHAR unit
         VARCHAR source_path
-        VARCHAR archive_path
         VARCHAR last_success
     }
     hourly_observations {

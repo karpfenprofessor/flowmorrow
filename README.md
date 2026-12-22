@@ -76,8 +76,9 @@ Hourly series and timestamped observations have separate tables in the same
 database, leaving Daily sync, charts and preparation unchanged. Re-imports update
 matching timestamps without duplicating rows or removing omitted readings.
 Each file is committed independently; a failed file retains its previous stored
-readings and successful-import timestamp. Source snapshots are saved in
-`data/hourly/archives/` before publication; original extracted files are untouched.
+readings and successful-import timestamp. Imports read the extracted files directly
+without creating archive copies or modifying the source files. The database retains
+the source path alongside the last successful import time.
 
 | Provider | Measurements | Interpretation |
 | --- | --- | --- |
@@ -125,6 +126,12 @@ See [the database diagram](docs/database.md) for its tables, columns and
 relationships. `data/csv/` holds the latest successful raw snapshots: eHYD CSVs
 and GeoSphere JSON envelopes shared by a station's weather series. Syncs add
 dates and apply corrections without dropping dates omitted from a later download.
+Raw files are not a version archive: each Daily sync removes obsolete generated
+files that no current measurement series references, including files left by
+removed stations. Unrelated files are left untouched. Failed imports retain the
+previous successful raw file; a shared weather file is retained until all its
+series have successfully moved to a newer file. Historical sync logs remain in
+DuckDB even when their old raw files have been removed.
 
 Set `FLOWMORROW_DATA_DIR` to use another directory. Run **one app process per
 data directory** because DuckDB locks the database. Local data is ignored by Git.

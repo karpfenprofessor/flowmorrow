@@ -98,34 +98,57 @@ class HourlyImportTests(unittest.TestCase):
         self.db.apply_hourly_selection([])
         self.assertEqual(len(self.db.query("SELECT * FROM hourly_observations")), 4)
 
-    def test_failures_preserve_snapshot_and_continue_other_files(self):
+    def test_failures_preserve_stored_readings_and_continue_other_files(self):
         self.importer.run("isel")
         previous = self.db.query("SELECT * FROM hourly_series WHERE station_id='1'")
-        archive = Path(previous[0]["archive_path"])
-        content = archive.read_bytes()
+        readings = self.db.query(
+            "SELECT * FROM hourly_observations WHERE series_id='1:discharge:hourly' "
+            "ORDER BY observed_at")
         self.file("1", ["2023;2;30;0;0;9;1;0;0"])
         self.file("3", ["2023;1;1;0;0;8;1;0;0"])
         result = self.importer.run("isel")
         self.assertIn("1: failed; previous data retained", result)
         self.assertIn("3: imported", result)
         self.assertEqual(self.db.query("SELECT * FROM hourly_series WHERE station_id='1'"), previous)
-        self.assertEqual(archive.read_bytes(), content)
+        self.assertEqual(self.db.query(
+            "SELECT * FROM hourly_observations WHERE series_id='1:discharge:hourly' "
+            "ORDER BY observed_at"), readings)
         self.assertEqual(self.db.query(
             "SELECT value FROM hourly_observations WHERE series_id='3:discharge:hourly'"),
             [{"value": 8}])
 
-    def test_database_failure_rolls_back_and_removes_unpublished_archive(self):
+    def test_database_failure_rolls_back_without_modifying_source_files(self):
         self.importer.run("gail")
         previous = self.db.query("SELECT * FROM hourly_series")
-        archives = set((self.directory.parent / "archives").iterdir())
+        readings = self.db.query("SELECT * FROM hourly_observations ORDER BY observed_at")
         self.db.execute("""
             CREATE UNIQUE INDEX hourly_unique_value ON hourly_observations(value)
         """)
         # Duplicate values at distinct timestamps fail after the series update.
         self.file("1", ["2023;1;1;0;0;8;1;0;0", "2023;1;1;4;0;8;1;0;0"])
+        source = self.directory / "1-discharge-hourly.csv"
+        content = source.read_bytes()
         self.assertIn("failed", self.importer.run("gail"))
         self.assertEqual(self.db.query("SELECT * FROM hourly_series"), previous)
-        self.assertEqual(set((self.directory.parent / "archives").iterdir()), archives)
+        self.assertEqual(self.db.query(
+            "SELECT * FROM hourly_observations ORDER BY observed_at"), readings)
+        self.assertEqual(source.read_bytes(), content)
+        self.assertFalse((self.directory.parent / "archives").exists())
+
+    def test_successful_imports_read_sources_directly_without_creating_archives(self):
+        source = self.directory / "1-discharge-hourly.csv"
+        content = source.read_bytes()
+        files = set(Path(self.temp.name).rglob("*"))
+        with patch("flowmorrow.hourly.parse_hourly", wraps=parse_hourly) as parse:
+            self.assertIn("imported 1", self.importer.run("gail"))
+        parse.assert_called_once_with(source)
+        self.assertIn("imported 1", self.importer.run("gail"))
+        self.assertEqual(source.read_bytes(), content)
+        self.assertEqual(set(Path(self.temp.name).rglob("*")), files)
+        self.assertFalse((self.directory.parent / "archives").exists())
+        row = self.db.query("SELECT * FROM hourly_series")[0]
+        self.assertEqual(row["source_path"], str(source))
+        self.assertNotIn("archive_path", row)
 
     def test_missing_manifest_unknown_stations_missing_files_and_path_escape(self):
         (self.directory / "station-manifest.csv").unlink()
@@ -219,6 +242,44 @@ class HourlyImportTests(unittest.TestCase):
 
 
 class HourlyMigrationTests(unittest.TestCase):
+    def test_archive_column_removed_without_losing_hourly_or_daily_data(self):
+        with TemporaryDirectory() as directory:
+            db = Database(directory)
+            db.save_stations([station("1")])
+            db.execute("ALTER TABLE hourly_series ADD COLUMN archive_path VARCHAR")
+            db.execute("""
+                INSERT INTO hourly_series
+                (id, station_id, parameter, unit, source_path, last_success, archive_path)
+                VALUES ('1:discharge:hourly', '1', 'discharge', 'm³/s',
+                        'hourly/extracted/1-discharge-hourly.csv', '2026-12-22', 'old.csv')
+            """)
+            db.execute("""
+                INSERT INTO hourly_observations VALUES
+                ('1:discharge:hourly', TIMESTAMP '2023-01-01 00:00:00', 1.5, '1.5', '1', '0', '0')
+            """)
+            db.execute("""
+                INSERT INTO series (id, station_id, archive_path)
+                VALUES ('daily', '1', 'csv/daily.csv')
+            """)
+            db.execute("""
+                INSERT INTO observations (series_id, day, value)
+                VALUES ('daily', DATE '2023-01-01', 2)
+            """)
+            hourly = db.query("SELECT * EXCLUDE (archive_path) FROM hourly_series")
+            readings = db.query("SELECT * FROM hourly_observations")
+            db.close()
+            # Opening twice verifies that the migration is idempotent.
+            for _ in range(2):
+                db = Database(directory)
+                try:
+                    self.assertEqual(db.query("SELECT * FROM hourly_series"), hourly)
+                    self.assertEqual(db.query("SELECT * FROM hourly_observations"), readings)
+                    self.assertEqual(db.query("SELECT archive_path FROM series"),
+                                     [{"archive_path": "csv/daily.csv"}])
+                    self.assertEqual(db.query("SELECT value FROM observations"), [{"value": 2}])
+                finally:
+                    db.close()
+
     def test_existing_database_gains_hourly_tables_without_changing_daily(self):
         with TemporaryDirectory() as directory:
             connection = duckdb.connect(str(Path(directory) / "flowmorrow.duckdb"))

@@ -45,7 +45,7 @@ class Database:
             );
             CREATE TABLE IF NOT EXISTS hourly_series (
                 id VARCHAR PRIMARY KEY, station_id VARCHAR, parameter VARCHAR,
-                unit VARCHAR, source_path VARCHAR, archive_path VARCHAR,
+                unit VARCHAR, source_path VARCHAR,
                 last_success VARCHAR
             );
             CREATE TABLE IF NOT EXISTS hourly_observations (
@@ -73,6 +73,8 @@ class Database:
                 message VARCHAR
             );
         """)
+        # Hourly imports read the retained source files directly; no archive copy is needed.
+        self.connection.execute("ALTER TABLE hourly_series DROP COLUMN IF EXISTS archive_path")
         # Additive migration for databases created before user-controlled syncing.
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS catalog_available BOOLEAN DEFAULT true")
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS kind VARCHAR DEFAULT 'water'")
@@ -572,7 +574,7 @@ class Database:
                 (row["last_success"] for row in summaries), default=None)
         return stations
 
-    def import_hourly_values(self, station_id, values, source_path, archive_path):
+    def import_hourly_values(self, station_id, values, source_path):
         """Publish one validated file atomically, retaining omitted timestamps."""
         series_id = f"{station_id}:discharge:hourly"
         with self.transaction() as con:
@@ -584,11 +586,13 @@ class Database:
             con.register("hourly_import_values", values)
             try:
                 con.execute("""
-                    INSERT INTO hourly_series VALUES (?, ?, 'discharge', 'm³/s', ?, ?, ?)
+                    INSERT INTO hourly_series
+                        (id, station_id, parameter, unit, source_path, last_success)
+                    VALUES (?, ?, 'discharge', 'm³/s', ?, ?)
                     ON CONFLICT (id) DO UPDATE SET
-                        source_path=excluded.source_path, archive_path=excluded.archive_path,
+                        source_path=excluded.source_path,
                         last_success=excluded.last_success
-                """, [series_id, station_id, str(source_path), str(archive_path), now()])
+                """, [series_id, station_id, str(source_path), now()])
                 con.execute("""
                     INSERT INTO hourly_observations
                     SELECT ?, observed_at, value, original_value, ckhs, qceq, qcol

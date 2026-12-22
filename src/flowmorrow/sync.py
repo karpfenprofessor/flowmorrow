@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 from threading import Lock, Thread
 from uuid import uuid4
 
@@ -10,6 +11,24 @@ from flowmorrow.formatting import measurement_label
 from flowmorrow.providers.catchment import CatchmentClient, catalogue_url, parse_measurements
 from flowmorrow.storage.database import now
 from flowmorrow.rivers import get_river
+
+
+RAW_FILENAME = re.compile(
+    r"(?:[0-9]+-[a-z_]+-(?:daily|monthly)-[0-9a-f]{64}\.csv"
+    r"|geosphere-[0-9]+-weather-daily-[0-9a-f]{64}\.json)"
+)
+
+
+def prune_raw_files(directory, referenced_paths):
+    """Remove obsolete generated downloads; call only when no file is being staged."""
+    retained = {Path(path).resolve() for path in referenced_paths if path}
+    removed = 0
+    for path in directory.iterdir():
+        if (RAW_FILENAME.fullmatch(path.name) and not path.is_symlink()
+                and path.is_file() and path.resolve() not in retained):
+            path.unlink()
+            removed += 1
+    return removed
 
 
 class SyncManager:
@@ -233,6 +252,14 @@ class SyncManager:
                 """, [sid, station.get("kind") == "weather"]))
                 status = "failed" if station_failed else ("synced" if has_data else "unavailable")
                 db.execute("UPDATE stations SET status=? WHERE id=?", [status, sid])
+            # Include all rivers, deselected stations and unavailable series: a raw
+            # file is obsolete only when no current series still references it.
+            # Historical sync_items are logs, not retained-file references.
+            with db.lock:
+                prune_raw_files(db.archives, [
+                    row["archive_path"] for row in db.query(
+                        "SELECT archive_path FROM series WHERE archive_path IS NOT NULL")
+                ])
             status = "partial" if failures else "success"
             message = f"{len(stations)} stations; {successes} series imported; {failures} failures."
         except Exception as exc:

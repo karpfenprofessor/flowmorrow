@@ -3,9 +3,7 @@
 import csv
 from math import isfinite
 from pathlib import Path
-import shutil
 from threading import Lock
-from uuid import uuid4
 
 import pandas as pd
 
@@ -41,7 +39,7 @@ def parse_hourly(path):
 
 
 class HourlyImporter:
-    """Serialize button imports; each file succeeds or retains its old snapshot."""
+    """Serialize button imports; each file succeeds or retains its stored readings."""
 
     def __init__(self, database):
         self.database = database
@@ -83,7 +81,6 @@ class HourlyImporter:
             if sid not in stations:
                 logs.append(f"{sid}: skipped (no exact active catchment station match).")
                 continue
-            archive = None
             try:
                 filename = f"{sid}-discharge-hourly.csv"
                 if row["filename"] != filename or Path(filename).name != filename:
@@ -93,17 +90,11 @@ class HourlyImporter:
                 source = directory / filename
                 if source.resolve().parent != directory.resolve():
                     raise ValueError("Source file must be inside the extracted directory")
-                archive_dir = self.database.directory / "hourly" / "archives"
-                archive_dir.mkdir(parents=True, exist_ok=True)
-                archive = archive_dir / f"{sid}-{uuid4().hex}.csv"
-                shutil.copyfile(source, archive)
-                values = parse_hourly(archive)
-                self.database.import_hourly_values(sid, values, source, archive)
+                values = parse_hourly(source)
+                self.database.import_hourly_values(sid, values, source)
                 imported += 1
                 logs.append(f"{sid}: imported {len(values):,} hourly readings.")
             except Exception as exc:
-                if archive is not None:
-                    archive.unlink(missing_ok=True)
                 logs.append(f"{sid}: failed; previous data retained. {exc}")
         return "\n".join([f"{river.title()}: imported {imported} file(s).", *logs]
                          if entries else [f"No manifest entries for {river}."])
