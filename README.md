@@ -63,7 +63,8 @@ catchment are imported. Discover the catalogue first if necessary.
 Click **Import Hourly Data** to import all matching files for the current river,
 regardless of checkbox selection. **Import log** lists successful, skipped and
 failed files. The station measurement columns are then queried from DuckDB.
-Weather data and hourly charts/downloads are not included.
+Hourly weather downloads are separate from this file import. Hourly charts are
+not included.
 
 CSV columns are `YYYY;MM;DD;hh;mm;qobs;ckhs;qceq;qcol`, with discharge in m³/s.
 Timestamps must be unique whole hours; source wall-clock times are preserved
@@ -79,6 +80,38 @@ Each file is committed independently; a failed file retains its previous stored
 readings and successful-import timestamp. Imports read the extracted files directly
 without creating archive copies or modifying the source files. The database retains
 the source path alongside the last successful import time.
+
+### Download historical hourly weather
+
+In **Historical → Hourly**, check weather stations, choose an inclusive UTC date
+range, then click **Download Hourly Weather**. GeoSphere's `klima-v2-1h` catalogue
+is checked for the selected stations; requests are clipped to available coverage.
+The first supported measurements are precipitation (`rr`, mm) and air temperature
+(`tl`, °C), with their quality flags. Stations without matching hourly coverage
+are reported in the download log. Hourly selections are independent of Daily
+selections; shared stations reuse their stored measurements across rivers.
+
+Downloads run in the background, sharing the Daily sync/discovery guard. The log
+reports committed chunks and failures, including quota exhaustion. Retry the
+same range later to update corrections or continue after a failure. Each chunk
+is committed atomically for all requested parameters; earlier committed chunks
+remain on later failure, and omitted timestamps never erase retained readings.
+Selecting an older range again also fetches retrospective provider corrections.
+
+Weather is stored beside discharge in `hourly_series` and `hourly_observations`
+in the same DuckDB database. Original values and quality flags are retained
+without filtering; nulls remain missing, precipitation `-1` becomes zero, and
+precipitation `0` retains its trace-inclusive meaning. Raw response archives under
+`data/hourly/weather/raw/` are referenced by `hourly_weather_chunks` only after
+the file is in place. Series metadata records the dataset and parameter definitions.
+
+**Weather timestamps are UTC** (`hourly_series.time_basis='UTC'`). GeoSphere
+hourly metadata and observation timestamps without an explicit offset are
+interpreted as UTC according to the dataset's time convention; explicit offsets
+are converted to UTC. Discharge timestamps remain source wall-clock times with an
+unspecified timezone and are not converted. They
+must not be joined directly to weather until the discharge time convention is
+confirmed. No hourly alignment, preparation or charts are added by this download.
 
 | Provider | Measurements | Interpretation |
 | --- | --- | --- |

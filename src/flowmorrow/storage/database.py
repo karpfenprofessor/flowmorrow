@@ -75,6 +75,17 @@ class Database:
         """)
         # Hourly imports read the retained source files directly; no archive copy is needed.
         self.connection.execute("ALTER TABLE hourly_series DROP COLUMN IF EXISTS archive_path")
+        self.connection.execute("""
+            ALTER TABLE hourly_series ADD COLUMN IF NOT EXISTS time_basis VARCHAR
+                DEFAULT 'unspecified wall-clock';
+            ALTER TABLE hourly_series ADD COLUMN IF NOT EXISTS metadata VARCHAR;
+            ALTER TABLE hourly_observations ADD COLUMN IF NOT EXISTS quality_flag VARCHAR;
+            CREATE TABLE IF NOT EXISTS hourly_weather_chunks (
+                station_id VARCHAR, start_at TIMESTAMP, end_at TIMESTAMP,
+                url VARCHAR, archive_path VARCHAR, checksum VARCHAR, last_success VARCHAR,
+                PRIMARY KEY (station_id, start_at, end_at)
+            );
+        """)
         # Additive migration for databases created before user-controlled syncing.
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS catalog_available BOOLEAN DEFAULT true")
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS kind VARCHAR DEFAULT 'water'")
@@ -547,7 +558,7 @@ class Database:
         """, [river])
         coverage = self.query("""
             SELECT h.id, h.station_id, h.parameter, h.unit, 'hourly' AS frequency,
-                   h.last_success,
+                    h.last_success, h.time_basis,
                    CAST(min(o.observed_at) AS VARCHAR) AS first_day,
                    CAST(max(o.observed_at) AS VARCHAR) AS last_day,
                    date_diff('hour', min(o.observed_at), max(o.observed_at)) + 1
@@ -557,7 +568,7 @@ class Database:
             JOIN river_stations rs ON rs.station_id=h.station_id
             LEFT JOIN hourly_observations o ON o.series_id=h.id AND o.value IS NOT NULL
             WHERE rs.river_id=?
-            GROUP BY h.id, h.station_id, h.parameter, h.unit, h.last_success
+            GROUP BY h.id, h.station_id, h.parameter, h.unit, h.last_success, h.time_basis
             ORDER BY h.parameter, h.id
         """, [river])
         for station in stations:
@@ -595,6 +606,7 @@ class Database:
                 """, [series_id, station_id, str(source_path), now()])
                 con.execute("""
                     INSERT INTO hourly_observations
+                        (series_id, observed_at, value, original_value, ckhs, qceq, qcol)
                     SELECT ?, observed_at, value, original_value, ckhs, qceq, qcol
                     FROM hourly_import_values
                     ON CONFLICT (series_id, observed_at) DO UPDATE SET
@@ -603,6 +615,55 @@ class Database:
                 """, [series_id])
             finally:
                 con.unregister("hourly_import_values")
+
+    def import_hourly_weather(self, chunk, archive, checksum):
+        """Publish all validated weather parameters and their archive atomically."""
+        from flowmorrow.providers.hourly_weather import DATASET, PRODUCTS
+
+        sid = chunk["station_id"]
+        success = now()
+        start = chunk["start"].replace(tzinfo=None)
+        end = chunk["end"].replace(tzinfo=None)
+        with self.transaction() as con:
+            if not con.execute("""
+                SELECT 1 FROM stations WHERE id=? AND kind='weather'
+                    AND NOT closed AND catalog_available
+            """, [sid]).fetchone():
+                raise ValueError(f"Weather station {sid} is no longer available")
+            for code, values in chunk["values"].items():
+                series_id = f"{sid}:{DATASET}:{code}"
+                parameter, unit = PRODUCTS[code]
+                con.execute("""
+                    INSERT INTO hourly_series
+                        (id, station_id, parameter, unit, source_path, last_success,
+                         time_basis, metadata)
+                    VALUES (?, ?, ?, ?, ?, ?, 'UTC', ?)
+                    ON CONFLICT (id) DO UPDATE SET
+                        source_path=excluded.source_path, last_success=excluded.last_success,
+                        time_basis=excluded.time_basis, metadata=excluded.metadata
+                """, [series_id, sid, parameter, unit, chunk["url"], success,
+                      json.dumps(chunk["metadata"], ensure_ascii=False)])
+                con.register("hourly_weather_values", values)
+                try:
+                    con.execute("""
+                        INSERT INTO hourly_observations
+                            (series_id, observed_at, value, original_value, quality_flag)
+                        SELECT ?, observed_at, value, original_value, quality_flag
+                        FROM hourly_weather_values
+                        ON CONFLICT (series_id, observed_at) DO UPDATE SET
+                            value=excluded.value, original_value=excluded.original_value,
+                            quality_flag=excluded.quality_flag
+                    """, [series_id])
+                finally:
+                    con.unregister("hourly_weather_values")
+            con.execute("""
+                INSERT INTO hourly_weather_chunks
+                    (station_id, start_at, end_at, url, archive_path, checksum, last_success)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (station_id, start_at, end_at) DO UPDATE SET
+                    url=excluded.url, archive_path=excluded.archive_path,
+                    checksum=excluded.checksum, last_success=excluded.last_success
+            """, [sid, start, end, chunk["url"], str(archive), checksum, success])
 
     def hourly_enabled_ids(self, river="gail"):
         get_river(river)
@@ -673,6 +734,7 @@ class Database:
         inactive = "SELECT id FROM stations WHERE closed OR NOT catalog_available"
         con.execute(f"DELETE FROM observations WHERE series_id IN "
                     f"(SELECT id FROM series WHERE station_id IN ({inactive}))")
+        con.execute(f"DELETE FROM hourly_weather_chunks WHERE station_id IN ({inactive})")
         con.execute(f"DELETE FROM hourly_observations WHERE series_id IN "
                     f"(SELECT id FROM hourly_series WHERE station_id IN ({inactive}))")
         for table in ("series", "sync_items", "river_stations",

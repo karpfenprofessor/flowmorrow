@@ -480,6 +480,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
         return chart(rows, parameter, start, end), label
 
     register_preparation_callbacks(app, database)
-    hourly.register_callbacks(app, database, station_map)
+    hourly.register_callbacks(app, database, station_map, manager)
     weather.register_callbacks(app, database)
     return app

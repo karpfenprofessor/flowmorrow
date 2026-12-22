@@ -1,6 +1,8 @@
 """Hourly file import, saved measurement summaries, selections and map."""
 
 from uuid import uuid4
+from datetime import date, timedelta
+from threading import Lock
 
 from dash import Input, Output, State, dcc, html, no_update, set_props
 
@@ -9,6 +11,7 @@ from flowmorrow.app.stations import (
 )
 from flowmorrow.app.views import station_map, station_map_panel
 from flowmorrow.hourly import HourlyImporter
+from flowmorrow.hourly_weather import HourlyWeatherDownloader
 
 
 def station_measurement_fields(station):
@@ -27,6 +30,8 @@ def station_measurement_fields(station):
 def layout(map_builder=station_map):
     return html.Main([
         dcc.Store(id="hourly-import-result"),
+        dcc.Store(id="hourly-weather-result"),
+        dcc.Interval(id="hourly-weather-poll", interval=1000, disabled=True),
         html.Section([
             html.P([
                 "Import hourly discharge files from data/hourly/extracted into the database "
@@ -45,6 +50,25 @@ def layout(map_builder=station_map):
                 html.Pre(id="hourly-import-log", children="", role="log",
                          **{"aria-live": "polite"}),
             ], className="log-panel"),
+        ], className="panel station-panel reload-panel"),
+        html.Section([
+            html.H2("Historical Hourly Weather"),
+            html.P("Download precipitation and air temperature for the checked Hourly weather "
+                   "stations. Dates are inclusive UTC dates, clipped to available coverage. "
+                   "Corrections replace matching hours; omitted hours are retained. "
+                   "Weather timestamps are UTC; discharge file times have an unspecified "
+                   "timezone and must not be aligned blindly.",
+                   className="reload-description"),
+            dcc.DatePickerRange(
+                id="hourly-weather-dates",
+                start_date=(date.today() - timedelta(days=30)).isoformat(),
+                end_date=date.today().isoformat(),
+                display_format="YYYY-MM-DD",
+            ),
+            html.Button("Download Hourly Weather", id="hourly-weather-download", n_clicks=0,
+                        className="reload-button"),
+            html.Div(id="hourly-weather-start-status", role="status"),
+            html.Pre(id="hourly-weather-log", role="log", **{"aria-live": "polite"}),
         ], className="panel station-panel reload-panel"),
         html.Section([
             html.H2("Water Stations in the Catchment Area"),
@@ -75,8 +99,48 @@ def _table_outputs(stations):
     return (*water, *weather)
 
 
-def register_callbacks(app, database, map_builder=station_map):
+def register_callbacks(app, database, map_builder=station_map, sync_manager=None):
     importer = HourlyImporter(database)
+    downloader = HourlyWeatherDownloader(
+        database, sync_manager.guard if sync_manager is not None else Lock())
+    app.flowmorrow_hourly_weather = downloader
+
+    @app.callback(
+        Output("hourly-weather-start-status", "children"),
+        Output("hourly-weather-poll", "disabled", allow_duplicate=True),
+        Output("sync-poll", "disabled", allow_duplicate=True),
+        Input("hourly-weather-download", "n_clicks"),
+        State("river-selector", "value"),
+        State("hourly-weather-dates", "start_date"),
+        State("hourly-weather-dates", "end_date"),
+        prevent_initial_call=True,
+    )
+    def download_weather(clicks, river, start, end):
+        if not clicks:
+            return (no_update,) * 3
+        try:
+            if not start or not end:
+                return "Choose both UTC dates.", no_update, no_update
+            if not downloader.start(river, start, end):
+                return "Wait for the current discovery or download to finish.", no_update, no_update
+            return "Hourly weather download started.", False, False
+        except Exception as exc:
+            return f"Could not start hourly weather download: {exc}", no_update, no_update
+
+    @app.callback(
+        Output("hourly-weather-result", "data"),
+        Output("hourly-weather-log", "children"),
+        Output("hourly-weather-download", "disabled"),
+        Output("hourly-weather-poll", "disabled"),
+        Input("hourly-weather-poll", "n_intervals"),
+        Input("river-selector", "value"),
+        State("hourly-weather-result", "data"),
+    )
+    def weather_progress(_ticks, river, previous):
+        state = downloader.state()
+        return (state if state != previous else no_update,
+                state["log"] if state and state["river"] == river else "",
+                bool(state and state["busy"]), not bool(state and state["busy"]))
 
     @app.callback(
         Input("hourly-import-button", "n_clicks"),
@@ -109,8 +173,9 @@ def register_callbacks(app, database, map_builder=station_map):
         Input("stations-data", "data"),
         Input("river-selector", "value"),
         Input("hourly-import-result", "data"),
+        Input("hourly-weather-result", "data"),
     )
-    def update_tables(_stations, river, _result=None):
+    def update_tables(_stations, river, _result=None, _weather=None):
         return _table_outputs(database.hourly_stations(river))
 
     @app.callback(

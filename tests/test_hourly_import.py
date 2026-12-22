@@ -254,7 +254,8 @@ class HourlyMigrationTests(unittest.TestCase):
                         'hourly/extracted/1-discharge-hourly.csv', '2026-12-22', 'old.csv')
             """)
             db.execute("""
-                INSERT INTO hourly_observations VALUES
+                INSERT INTO hourly_observations
+                    (series_id, observed_at, value, original_value, ckhs, qceq, qcol) VALUES
                 ('1:discharge:hourly', TIMESTAMP '2023-01-01 00:00:00', 1.5, '1.5', '1', '0', '0')
             """)
             db.execute("""

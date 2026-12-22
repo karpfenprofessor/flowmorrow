@@ -8,7 +8,7 @@ repeat between sections so each diagram can be read on its own.
 
 ## Rivers and measurements
 
-Catalogue, river membership, station selections and source measurements.
+Catalogue, river membership, station selections and source measurements. Hourly weather chunks reference raw responses; weather times are UTC, while discharge imports retain unspecified wall-clock times.
 
 ```mermaid
 erDiagram
@@ -74,6 +74,8 @@ erDiagram
         VARCHAR unit
         VARCHAR source_path
         VARCHAR last_success
+        VARCHAR time_basis
+        VARCHAR metadata
     }
     hourly_observations {
         VARCHAR series_id PK
@@ -83,6 +85,16 @@ erDiagram
         VARCHAR ckhs
         VARCHAR qceq
         VARCHAR qcol
+        VARCHAR quality_flag
+    }
+    hourly_weather_chunks {
+        VARCHAR station_id PK
+        TIMESTAMP start_at PK
+        TIMESTAMP end_at PK
+        VARCHAR url
+        VARCHAR archive_path
+        VARCHAR checksum
+        VARCHAR last_success
     }
     rivers ||--o{ river_stations : "river_id"
     stations ||--o{ river_stations : "station_id"
@@ -92,6 +104,7 @@ erDiagram
     series ||--o{ observations : "series_id"
     stations ||--o{ hourly_series : "station_id"
     hourly_series ||--o{ hourly_observations : "series_id"
+    stations ||--o{ hourly_weather_chunks : "station_id"
 ```
 
 ## Sync and discovery

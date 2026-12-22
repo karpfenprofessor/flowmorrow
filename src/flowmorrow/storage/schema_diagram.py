@@ -38,9 +38,11 @@ class Relationship:
 SECTIONS = (
     Section(
         "Rivers and measurements",
-        "Catalogue, river membership, station selections and source measurements.",
+        "Catalogue, river membership, station selections and source measurements. "
+        "Hourly weather chunks reference raw responses; weather times are UTC, "
+        "while discharge imports retain unspecified wall-clock times.",
         ("rivers", "river_stations", "hourly_station_selections", "stations", "series",
-         "observations", "hourly_series", "hourly_observations"),
+         "observations", "hourly_series", "hourly_observations", "hourly_weather_chunks"),
     ),
     Section(
         "Sync and discovery",
@@ -68,6 +70,7 @@ RELATIONSHIPS = (
     Relationship("series", ("id",), "observations", ("series_id",)),
     Relationship("stations", ("id",), "hourly_series", ("station_id",)),
     Relationship("hourly_series", ("id",), "hourly_observations", ("series_id",)),
+    Relationship("stations", ("id",), "hourly_weather_chunks", ("station_id",)),
     Relationship("rivers", ("id",), "sync_runs", ("river_id",)),
     Relationship("sync_runs", ("id",), "sync_items", ("run_id",)),
     Relationship("stations", ("id",), "sync_items", ("station_id",)),
