@@ -156,7 +156,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNotNone(find(log_panel, "discovery-log"))
         self.assertIsNotNone(find(log_panel, "discovery-status"))
         self.assertIsNone(find(app.layout, "chart-dates").end_date)
-        self.assertEqual(len(app.callback_map), 20)
+        self.assertEqual(len(app.callback_map), 24)
         self.assertIsNotNone(find(app.layout, "sync-stations-table"))
         tabs = find(app.layout, "main-tabs")
         self.assertEqual(tabs.children[0].label, "Historical Measurements")
@@ -164,15 +164,15 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(tabs.children[2].value, "forecast")
         self.assertEqual(find(tabs.children[2], "forecast-tabs").children[0].label, "Weather")
 
-    def test_frequency_toggle_defaults_to_daily_outside_clickable_tabs(self):
+    def test_frequency_toggle_defaults_to_hourly_outside_clickable_tabs(self):
         app = self.app()
         toggle = find(app.layout, "model-frequency-toggle")
         props = toggle.to_plotly_json()["props"]
         self.assertIn(toggle, app.layout.children)
         self.assertIsNone(find(find(app.layout, "main-tabs"), toggle.id))
         self.assertEqual(props["role"], "switch")
-        self.assertEqual(props["data-frequency"], "daily")
-        self.assertEqual(props["aria-checked"], "false")
+        self.assertEqual(props["data-frequency"], "hourly")
+        self.assertEqual(props["aria-checked"], "true")
         self.assertIn("Historical Measurements", props["aria-label"])
         self.assertEqual(find(app.layout, "main-tabs").children[1].label, "Model")
 
@@ -193,18 +193,17 @@ class AppLayoutTests(unittest.TestCase):
         inputs = app.callback_map["historical-tabs.value"]["inputs"]
         self.assertNotIn({"id": "historical-tabs", "property": "value"}, inputs)
 
-    def test_historical_menu_has_daily_and_empty_hourly(self):
+    def test_historical_menu_has_daily_and_hourly_station_catalogues(self):
         app = self.app()
         historical = find(app.layout, "main-tabs").children[0]
         self.assertEqual(historical.value, "historical")
         (subtabs,) = historical.children
         self.assertEqual(subtabs.id, "historical-tabs")
         self.assertEqual(subtabs.parent_className, "model-subtabs")
-        self.assertEqual(subtabs.value, "daily")
+        self.assertEqual(subtabs.value, "hourly")
         self.assertEqual(subtabs.mobile_breakpoint, 0)
         self.assertEqual([(tab.label, tab.value) for tab in subtabs.children],
                          [("Daily", "daily"), ("Hourly", "hourly")])
-        self.assertEqual(subtabs.children[1].children, [])
         for tab in subtabs.children:
             self.assertEqual(tab.className, "model-subtab")
             self.assertEqual(tab.selected_className, "model-subtab--selected")
@@ -214,6 +213,15 @@ class AppLayoutTests(unittest.TestCase):
                              "station-map", "parameter-selector", "chart-dates",
                              "discharge-chart", "sync-history-panel"):
             self.assertIsNotNone(find(daily, component_id))
+        hourly = subtabs.children[1]
+        for component_id in ("hourly-water-stations-table", "hourly-weather-stations-table",
+                             "hourly-station-map", "hourly-selection-status",
+                             "hourly-weather-selection-status"):
+            self.assertIsNotNone(find(hourly, component_id))
+        self.assertIsNone(find(hourly, "sync-stations-table"))
+        self.assertIsNone(find(hourly, "sync-button"))
+        self.assertEqual(find(hourly, "hourly-water-stations-table").row_selectable, "multi")
+        self.assertEqual(find(hourly, "hourly-weather-stations-table").row_selectable, "multi")
 
     def test_model_menu_has_preparation_and_empty_training(self):
         app = self.app()

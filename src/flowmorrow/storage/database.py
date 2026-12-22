@@ -143,6 +143,10 @@ class Database:
                     discovered BOOLEAN DEFAULT true, manual BOOLEAN DEFAULT false,
                     PRIMARY KEY (river_id, station_id)
                 );
+                CREATE TABLE IF NOT EXISTS hourly_station_selections (
+                    river_id VARCHAR, station_id VARCHAR,
+                    PRIMARY KEY (river_id, station_id)
+                );
             """)
             for river in RIVERS.values():
                 con.execute("""
@@ -220,6 +224,11 @@ class Database:
                 """, [river, s["id"]])
             con.execute("DELETE FROM river_stations WHERE river_id=? AND NOT discovered AND NOT manual" + scope,
                         params)
+            con.execute("""
+                DELETE FROM hourly_station_selections
+                WHERE river_id=? AND station_id NOT IN
+                    (SELECT station_id FROM river_stations WHERE river_id=?)
+            """, [river, river])
 
     def save_series(self, station_id, series):
         with self.transaction() as con:
@@ -511,33 +520,53 @@ class Database:
             WHERE river_id=? AND sync_enabled ORDER BY station_id
         """, [river])]
 
+    def hourly_stations(self, river="gail"):
+        """Catalogue rows for the Hourly tab with its own saved selections."""
+        get_river(river)
+        return self.query("""
+            SELECT s.*, rs.river_id,
+                   (hs.station_id IS NOT NULL) AS sync_enabled
+            FROM stations s
+            JOIN river_stations rs ON rs.station_id=s.id
+            LEFT JOIN hourly_station_selections hs
+              ON hs.river_id=rs.river_id AND hs.station_id=s.id
+            WHERE rs.river_id=?
+            ORDER BY s.watercourse, s.name
+        """, [river])
+
+    def hourly_enabled_ids(self, river="gail"):
+        get_river(river)
+        return [s["station_id"] for s in self.query("""
+            SELECT hs.station_id FROM hourly_station_selections hs
+            JOIN river_stations rs
+              ON rs.river_id=hs.river_id AND rs.station_id=hs.station_id
+            WHERE hs.river_id=? ORDER BY hs.station_id
+        """, [river])]
+
+    def apply_hourly_selection(self, station_ids, river="gail", kind=None):
+        """Save Hourly choices without touching Daily or downloading data."""
+        get_river(river)
+        selected = set(station_ids)
+        with self.lock:
+            saved = set(self.hourly_enabled_ids(river))
+            selected = self._validated_selection(selected, river, kind, saved)
+            deselected = saved - selected
+            with self.transaction() as con:
+                con.execute("DELETE FROM hourly_station_selections WHERE river_id=?", [river])
+                for sid in sorted(selected):
+                    con.execute("""
+                        INSERT INTO hourly_station_selections (river_id, station_id)
+                        VALUES (?, ?)
+                    """, [river, sid])
+            return len(deselected)
+
     def apply_selection(self, station_ids, river="gail", kind=None):
         get_river(river)
         selected = set(station_ids)
         with self.lock:
-            known = {s["station_id"] for s in self.query(
-                "SELECT station_id FROM river_stations WHERE river_id=?", [river])}
-            if not selected <= known:
-                raise ValueError("Selection contains unknown stations; refresh the table")
-            if kind is not None:
-                scoped = {s["id"] for s in self.query("""
-                    SELECT s.id FROM stations s JOIN river_stations rs ON rs.station_id=s.id
-                    WHERE rs.river_id=? AND s.kind=?
-                """, [river, kind])}
-                if not selected <= scoped:
-                    raise ValueError("Selection contains stations from the other table")
-                # Merge under the database lock so two tables cannot overwrite
-                # each other's selections using stale browser snapshots.
-                selected |= set(self.enabled_ids(river)) - scoped
-            weather = self.query("""
-                SELECT id, metadata FROM stations WHERE kind='weather'
-                AND id IN (SELECT station_id FROM river_stations WHERE river_id=?)
-            """, [river])
-            for station in weather:
-                group = json.loads(station["metadata"]).get("group_id")
-                if station["id"] in selected and group is not None and f"geosphere:{group}" in selected:
-                    raise ValueError("Choose either a combined weather history or its component stations, not both")
-            deselected = set(self.enabled_ids(river)) - selected
+            saved = set(self.enabled_ids(river))
+            selected = self._validated_selection(selected, river, kind, saved)
+            deselected = saved - selected
             with self.transaction() as con:
                 con.execute("UPDATE river_stations SET sync_enabled=false WHERE river_id=?", [river])
                 for sid in selected:
@@ -545,13 +574,37 @@ class Database:
                         [river, sid])
             return len(deselected)
 
+    def _validated_selection(self, selected, river, kind, saved):
+        """Validate and merge table choices while the caller holds the lock."""
+        stations = self.query("""
+            SELECT s.id, s.kind, s.metadata FROM stations s
+            JOIN river_stations rs ON rs.station_id=s.id WHERE rs.river_id=?
+        """, [river])
+        known = {s["id"] for s in stations}
+        if not selected <= known:
+            raise ValueError("Selection contains unknown stations; refresh the table")
+        if kind is not None:
+            scoped = {s["id"] for s in stations if s["kind"] == kind}
+            if not selected <= scoped:
+                raise ValueError("Selection contains stations from the other table")
+            selected |= saved - scoped
+        for station in stations:
+            if station["kind"] != "weather":
+                continue
+            group = json.loads(station["metadata"]).get("group_id")
+            if (station["id"] in selected and group is not None
+                    and f"geosphere:{group}" in selected):
+                raise ValueError("Choose either a combined weather history or its component stations, not both")
+        return selected
+
     @staticmethod
     def _purge_unavailable_stations(con):
         """Closed/unavailable stations must not persist, including dependent data."""
         inactive = "SELECT id FROM stations WHERE closed OR NOT catalog_available"
         con.execute(f"DELETE FROM observations WHERE series_id IN "
                     f"(SELECT id FROM series WHERE station_id IN ({inactive}))")
-        for table in ("series", "sync_items", "river_stations"):
+        for table in ("series", "sync_items", "river_stations",
+                      "hourly_station_selections"):
             con.execute(f"DELETE FROM {table} WHERE station_id IN ({inactive})")
         con.execute(f"DELETE FROM stations WHERE id IN ({inactive})")
 
@@ -562,9 +615,12 @@ class Database:
             con.execute("UPDATE river_stations SET discovered=false, sync_enabled=false WHERE river_id=?",
                         [river])
             con.execute("DELETE FROM river_stations WHERE river_id=? AND NOT manual", [river])
-            con.execute("""DELETE FROM discovery_events WHERE run_id IN
-                        (SELECT id FROM discovery_runs WHERE river_id=?)""", [river])
+            con.execute("""
+                DELETE FROM discovery_events WHERE run_id IN
+                    (SELECT id FROM discovery_runs WHERE river_id=?)
+            """, [river])
             con.execute("DELETE FROM discovery_runs WHERE river_id=?", [river])
+            con.execute("DELETE FROM hourly_station_selections WHERE river_id=?", [river])
 
     def log_discovery(self, run_id, message):
         with self.transaction() as con:

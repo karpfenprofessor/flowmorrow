@@ -46,6 +46,7 @@ class WeatherBrowserTests(unittest.TestCase):
                     page.route("**/*", lambda route: route.continue_()
                                if route.request.url.startswith("http://127.0.0.1:") else route.abort())
                     page.goto(f"http://127.0.0.1:{server.server_port}")
+                    page.locator("#model-frequency-toggle").click()
                     checkbox = page.locator("#weather-stations-table tr").filter(
                         has_text="Weather 1").get_by_role("checkbox")
                     checkbox.check(timeout=20000)
@@ -114,6 +115,7 @@ class WeatherBrowserTests(unittest.TestCase):
                     errors = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(f"http://127.0.0.1:{server.server_port}")
+                    page.locator("#model-frequency-toggle").click()
                     expect(page.locator("#discovery-status")).to_contain_text(
                         "3 stations discovered", timeout=20000)
                     # Check actual rendering as well as Plotly's input data.
@@ -165,6 +167,7 @@ class WeatherBrowserTests(unittest.TestCase):
                     page.locator("#sync-history-panel > summary").click()
                     expect(page.locator("#sync-history")).to_contain_text("2 series imported")
                     page.reload()
+                    page.locator("#model-frequency-toggle").click()
                     expect(weather).to_be_checked(timeout=20000)
                     expect(water).not_to_be_checked()
                     river = page.locator("#river-selector input")

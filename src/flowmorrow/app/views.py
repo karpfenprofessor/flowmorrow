@@ -3,6 +3,7 @@
 from collections import defaultdict
 from datetime import date
 
+from dash import dcc, html
 import plotly.graph_objects as go
 
 from flowmorrow.providers.ehyd import regular_observations
@@ -29,6 +30,36 @@ SELECTED_MARKER_SIZE = 14
 UNSELECTED_MARKER_SIZE = 10
 
 
+def station_map_panel(graph_id="station-map", map_builder=None, class_name="panel"):
+    """Shared Daily/Hourly map styling, legend and attribution."""
+    map_builder = map_builder or station_map
+    return html.Section([
+        html.H2("Station map"),
+        html.P("Selected water stations are blue; selected weather stations are purple. "
+               "Stations not selected are smaller grey circles. "
+               "Colours do not indicate station health or data availability. "
+               "Change selections in the tables above.", className="muted"),
+        html.Ul([
+            html.Li([
+                html.Span(className="station-map-symbol",
+                          style={"backgroundColor": color, "width": f"{size}px",
+                                 "height": f"{size}px"}, **{"aria-hidden": "true"}),
+                label,
+            ]) for label, color, size in (
+                ("Water · selected", COLORS["water"], SELECTED_MARKER_SIZE),
+                ("Weather · selected", COLORS["weather"], SELECTED_MARKER_SIZE),
+                ("Not selected · either type", UNSELECTED_COLOR, UNSELECTED_MARKER_SIZE),
+            )
+        ], className="station-map-legend", **{"aria-label": "Station map legend"}),
+        dcc.Graph(id=graph_id, figure=map_builder([], [], "gail")),
+        html.P("Station data: eHYD / BMLUK; GeoSphere Austria (CC BY 4.0). Catchment: NGP 2021, "
+               "BMLUK / Umweltbundesamt (CC BY 4.0). "
+               "Map data: © OpenStreetMap contributors, SRTM. "
+               "Map style: © OpenTopoMap (CC-BY-SA 3.0).",
+               className="muted attribution"),
+    ], className=class_name)
+
+
 def station_map_style():
     return {
         "version": 8,
@@ -50,7 +81,7 @@ def station_map_style():
     }
 
 
-def station_map(stations, selected, river="gail"):
+def station_map(stations, selected, river="gail", include_measurements=True):
     config = get_river(river)
     fig = go.Figure()
     for kind, status, color in [
@@ -61,6 +92,16 @@ def station_map(stations, selected, river="gail"):
                  and ("selected" if s["id"] in selected else "not selected") == status]
         if not group:
             continue
+        hover = []
+        for station in group:
+            show_measurements = (include_measurements
+                                 and station.get("measurement_details", True))
+            station_status = (station["status"] if show_measurements else
+                              "Closed" if station["closed"] else "Active")
+            text = (f"Name: {station['name']}"
+                    f"<br>ID: {station['id']}"
+                    f"<br>Status: {station_status}")
+            hover.append(text)
         fig.add_trace(go.Scattermap(
             lon=[s["lon"] for s in group], lat=[s["lat"] for s in group],
             mode="markers", name=f"{kind.capitalize()} · {status}",
@@ -68,17 +109,7 @@ def station_map(stations, selected, river="gail"):
             marker={"color": color if status == "selected" else UNSELECTED_COLOR,
                     "size": SELECTED_MARKER_SIZE if status == "selected" else UNSELECTED_MARKER_SIZE,
                     "symbol": "circle"},
-            text=[
-                (f"Station: {s['name']}<br>GeoSphere ID: {s['id'].split(':')[-1]}"
-                 f"<br>Status: {s['status']}"
-                 f"<br>Available measurements: {s.get('measurements') or 'not verified'}"
-                 if kind == "weather" else
-                 f"{s['name']} · {s['watercourse']}<br>HZB {s['id']}"
-                 f"{' · closed' if s['closed'] else ''}<br>"
-                 f"Discharge: {s['first_discharge'] or '—'} → {s['last_discharge'] or '—'}"
-                 f"<br>Selection: {status}"
-                 f"<br>Status: {s['status']}") for s in group
-            ],
+            text=hover,
             hovertemplate="%{text}<extra></extra>",
         ))
     fig.update_layout(

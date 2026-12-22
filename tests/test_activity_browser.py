@@ -38,6 +38,7 @@ class ActivityBrowserTests(unittest.TestCase):
                         errors = []
                         page.on("pageerror", lambda error: errors.append(str(error)))
                         page.goto(f"http://127.0.0.1:{server.server_port}")
+                        page.locator("#model-frequency-toggle").click()
                         indicator = page.locator("#global-activity")
                         expect(page.locator("#sync-status")).to_contain_text(
                             "No measurements downloaded", timeout=20000)

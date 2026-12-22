@@ -14,6 +14,17 @@ from flowmorrow.sync import SyncManager
 from test_history import FakeClient
 
 
+def open_tab(page, tab):
+    """Wait for active draws before Dash unmounts the outgoing tab's graphs."""
+    page.wait_for_function("""() =>
+        !document.querySelector('[data-dash-is-loading="true"]') &&
+        [...document.querySelectorAll('.js-plotly-plot')].every(
+            graph => graph._fullLayout && !graph._drawing
+                && !graph.classList.contains('dash-graph--pending'))
+    """)
+    tab.click()
+
+
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
                      "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
 class BrowserTests(unittest.TestCase):
@@ -58,11 +69,12 @@ class BrowserTests(unittest.TestCase):
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(f"http://127.0.0.1:{server.server_port}")
                     model = page.locator("#main-tabs .tab").filter(has_text="Model")
+                    page.locator("#model-frequency-toggle").click()
                     for width in (1440, 390):
                         page.set_viewport_size({"width": width, "height": 900})
                         historical = page.locator("#main-tabs .tab").filter(
                             has_text="Historical Measurements")
-                        historical.click()
+                        open_tab(page, historical)
                         submenu = page.locator("#historical-tabs")
                         expect(submenu).to_be_visible()
                         for dimension in ("x", "width"):
@@ -72,20 +84,23 @@ class BrowserTests(unittest.TestCase):
                         expect(daily_tab).to_have_class(re.compile(r"\bmodel-subtab--selected\b"))
                         expect(page.locator("#sync-stations-table")).to_be_visible()
                         hourly_tab = submenu.locator(".tab").filter(has_text="Hourly")
-                        hourly_tab.click()
+                        open_tab(page, hourly_tab)
                         expect(hourly_tab).to_have_class(re.compile(r"\bmodel-subtab--selected\b"))
+                        expect(page.locator("#hourly-water-stations-table")).to_be_visible()
+                        expect(page.locator("#hourly-weather-stations-table")).to_be_visible()
+                        expect(page.locator("#hourly-station-map")).to_be_visible()
                         expect(page.locator("#sync-stations-table")).to_have_count(0)
-                        expect(page.locator(".content-grid")).to_have_count(0)
-                        daily_tab.click()
+                        expect(page.locator(".content-grid")).to_have_count(1)
+                        open_tab(page, daily_tab)
                         expect(page.locator("#sync-stations-table")).to_be_visible()
                         forecast = page.locator("#main-tabs .tab").filter(has_text="Forecast")
-                        forecast.click()
+                        open_tab(page, forecast)
                         weather = page.locator("#forecast-tabs .tab")
                         expect(weather).to_have_text("Weather")
                         for dimension in ("x", "width"):
                             self.assertAlmostEqual(weather.bounding_box()[dimension],
                                                    forecast.bounding_box()[dimension], delta=1)
-                        model.click()
+                        open_tab(page, model)
                         submenu = page.locator("#model-tabs")
                         expect(submenu).to_be_visible()
                         parent_box = model.bounding_box()
@@ -96,7 +111,7 @@ class BrowserTests(unittest.TestCase):
                                                 parent_box["y"] + parent_box["height"] - 1)
                         for label in ("Preparation", "Training"):
                             tab = page.locator("#model-tabs .tab").filter(has_text=label)
-                            tab.click()
+                            open_tab(page, tab)
                             expect(tab).to_have_class(re.compile(r"\bmodel-subtab--selected\b"))
                             if label == "Preparation":
                                 expect(page.locator("#preparation-measurements")).to_be_visible()
@@ -207,9 +222,9 @@ class BrowserTests(unittest.TestCase):
                                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
                             else:
                                 expect(page.locator("#preparation-start")).not_to_be_visible()
-                        page.get_by_text("Forecast", exact=True).click()
+                        open_tab(page, page.get_by_text("Forecast", exact=True))
                         expect(submenu).not_to_be_visible()
-                    page.get_by_text("Historical Measurements", exact=True).click()
+                    open_tab(page, page.get_by_text("Historical Measurements", exact=True))
                     expect(page.locator("#refresh-stations")).to_be_visible()
                     self.assertEqual(errors, [])
                     browser.close()
@@ -254,6 +269,7 @@ class BrowserTests(unittest.TestCase):
                     errors = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(f"http://127.0.0.1:{server.server_port}")
+                    page.locator("#model-frequency-toggle").click()
                     expect(page.locator("#discovery-status")).to_contain_text(
                         "2 stations discovered", timeout=20000)
 
@@ -343,6 +359,7 @@ class BrowserTests(unittest.TestCase):
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(f"http://127.0.0.1:{server.server_port}")
                     expect(page.get_by_text("Historical Measurements", exact=True)).to_be_visible()
+                    page.locator("#model-frequency-toggle").click()
                     expect(page.locator("#discovery-status")).to_contain_text(
                         "2 stations discovered", timeout=20000)
                     row = page.locator("#sync-stations-table tr").filter(has_text="Station 1")
@@ -408,6 +425,7 @@ class BrowserTests(unittest.TestCase):
                         pass
                     expect(start).to_have_value("2023-12-01")
                     page.reload()
+                    page.locator("#model-frequency-toggle").click()
                     expect(checkbox).to_be_checked()
                     expect(page.locator("#sync-details")).not_to_be_visible()
                     expect(page.locator("#discovery-log")).not_to_be_visible()
@@ -440,6 +458,7 @@ class BrowserTests(unittest.TestCase):
                     expect(page.locator("#discovery-log")).to_contain_text("Checking measurements 1/2")
                     expect(page.locator("#discovery-log")).to_contain_text("Discovery success")
                     page.reload()
+                    page.locator("#model-frequency-toggle").click()
                     expect(page.locator("#discovery-log-panel summary")).to_be_visible()
                     expect(page.locator("#discovery-log")).not_to_be_visible()
                     expect(checkbox).not_to_be_checked()
@@ -467,6 +486,131 @@ class BrowserTests(unittest.TestCase):
                     browser.close()
             finally:
                 release_discovery.set()
+                server.shutdown()
+                thread.join(timeout=10)
+                manager.guard.acquire(timeout=10)
+                manager.guard.release()
+                db.close()
+
+    def test_hourly_selection_map_and_river_switching_are_independent_from_daily(self):
+        from playwright.sync_api import sync_playwright, expect
+        from werkzeug.serving import make_server
+        from test_history import station
+
+        def offline_map(stations, selected, river="gail"):
+            figure = station_map(stations, selected, river)
+            figure.update_layout(map_style="white-bg")
+            return figure
+
+        def wait_for(predicate):
+            for _ in range(100):
+                if predicate():
+                    return
+                page.wait_for_timeout(100)
+            self.fail("Timed out waiting for browser state")
+
+        with TemporaryDirectory() as directory, patch("flowmorrow.app.station_map", offline_map):
+            db = Database(directory)
+            client = FakeClient()
+            client.discover = Mock(side_effect=lambda river: (
+                [station("1"), station("2")] if river == "gail"
+                else [station("1"), station("3")]))
+            manager = SyncManager(db, lambda: client)
+            app = create_app(db, manager)
+            server = make_server("127.0.0.1", 0, app.server, threaded=True)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(
+                        channel=os.environ.get("FLOWMORROW_BROWSER_CHANNEL", "chrome"),
+                        headless=True,
+                    )
+                    page = browser.new_page(viewport={"width": 1500, "height": 1100})
+                    page.route("**/*", lambda route: route.continue_()
+                               if route.request.url.startswith("http://127.0.0.1:")
+                               else route.abort())
+                    errors = []
+                    step = ["init"]
+                    page.on("pageerror", lambda error: errors.append(
+                        (step[0], getattr(error, "stack", None) or str(error))))
+                    page.goto(f"http://127.0.0.1:{server.server_port}")
+                    page.locator("#model-frequency-toggle").click()
+                    expect(page.locator("#discovery-status")).to_contain_text(
+                        "2 stations discovered", timeout=20000)
+
+                    def choose_tab(label):
+                        step[0] = f"open {label}"
+                        open_tab(page, page.locator("#historical-tabs .tab").filter(has_text=label))
+
+                    def select_river(label):
+                        step[0] = f"river {label}"
+                        field = page.locator("#river-selector input")
+                        field.fill(label)
+                        field.press("Enter")
+
+                    def checkbox(prefix, sid):
+                        return page.locator(f"#{prefix}-stations-table tr").filter(
+                            has_text=f"Station {sid}").get_by_role("checkbox")
+
+                    choose_tab("Hourly")
+                    expect(page.locator("#hourly-water-stations-table")).to_be_visible()
+                    hourly_one = checkbox("hourly-water", "1")
+                    expect(hourly_one).not_to_be_checked()
+                    step[0] = "hourly check 1"
+                    hourly_one.check()
+                    wait_for(lambda: db.hourly_enabled_ids("gail") == ["1"])
+                    self.assertEqual(db.enabled_ids("gail"), [])
+                    page.wait_for_function("""() => {
+                        const graph = document.querySelector('#hourly-station-map .js-plotly-plot');
+                        return graph && graph.data.some(trace =>
+                            trace.customdata.includes('1') && trace.marker.color === '#0072B2'
+                            && trace.marker.size === 14)
+                            && graph.data.some(trace => trace.customdata.includes('2')
+                                && trace.marker.color === '#9ca3af'
+                                && trace.marker.size === 10);
+                    }""")
+                    choose_tab("Daily")
+                    expect(checkbox("sync", "1")).not_to_be_checked()
+                    step[0] = "daily check 2"
+                    checkbox("sync", "2").check()
+                    wait_for(lambda: db.enabled_ids("gail") == ["2"])
+                    page.wait_for_function("""() => {
+                        const graph = document.querySelector('#station-map .js-plotly-plot');
+                        return graph && graph.data.some(trace =>
+                            trace.customdata.includes('2') && trace.marker.color === '#0072B2');
+                    }""")
+                    choose_tab("Hourly")
+                    expect(checkbox("hourly-water", "1")).to_be_checked()
+                    expect(checkbox("hourly-water", "2")).not_to_be_checked()
+                    select_river("Isel")
+                    hourly_three = checkbox("hourly-water", "3")
+                    expect(hourly_three).to_be_visible(timeout=20000)
+                    expect(checkbox("hourly-water", "1")).not_to_be_checked()
+                    step[0] = "hourly check 3"
+                    hourly_three.check()
+                    wait_for(lambda: db.hourly_enabled_ids("isel") == ["3"])
+                    page.wait_for_function("""() => {
+                        const graph = document.querySelector('#hourly-station-map .js-plotly-plot');
+                        return graph && graph.data.some(trace =>
+                            trace.customdata.includes('3') && trace.marker.color === '#0072B2')
+                            && graph.data.every(trace => !trace.customdata.includes('2'));
+                    }""")
+                    select_river("Gail")
+                    expect(checkbox("hourly-water", "1")).to_be_checked(timeout=20000)
+                    expect(checkbox("hourly-water", "2")).not_to_be_checked()
+                    page.wait_for_function("""() => {
+                        const hourly = document.querySelector('#hourly-station-map .js-plotly-plot');
+                        return hourly && hourly.data.some(trace =>
+                            trace.customdata.includes('1') && trace.marker.color === '#0072B2')
+                            && hourly.data.every(trace => !trace.customdata.includes('3'));
+                    }""")
+                    self.assertEqual(db.hourly_enabled_ids("gail"), ["1"])
+                    self.assertEqual(db.enabled_ids("gail"), ["2"])
+                    self.assertEqual(len(errors), 0,
+                                     "\n".join(f"{s}: {t}" for s, t in errors))
+                    browser.close()
+            finally:
                 server.shutdown()
                 thread.join(timeout=10)
                 manager.guard.acquire(timeout=10)

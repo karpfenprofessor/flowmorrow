@@ -526,13 +526,9 @@ class WeatherStorageTests(unittest.TestCase):
         self.assertEqual([trace.name for trace in figure.data[-2:]],
                          ["Water · selected", "Weather · selected"])
         for trace in figure.data:
-            if trace.name.startswith("Weather"):
-                for text in trace.text:
-                    self.assertEqual([line.split(": ", 1)[0] for line in text.split("<br>")],
-                                     ["Station", "GeoSphere ID", "Status", "Available measurements"])
-            else:
-                self.assertTrue(all(f"Selection: {trace.name.split(' · ')[1]}" in text
-                                    for text in trace.text))
+            for text in trace.text:
+                self.assertEqual([line.split(": ", 1)[0] for line in text.split("<br>")],
+                                 ["Name", "ID", "Status"])
 
     def test_changing_selection_updates_colour_and_size_but_preserves_map_view(self):
         self.db.save_stations([weather_station(1)], kinds=["weather"])
@@ -602,9 +598,8 @@ class WeatherStorageTests(unittest.TestCase):
         self.assertEqual(list(weather.customdata), ["geosphere:1"])
         station = next(s for s in stations if s["id"] == "geosphere:1")
         self.assertEqual(weather.text[0], (
-            f"Station: {station['name']}<br>GeoSphere ID: 1"
+            f"Name: {station['name']}<br>ID: geosphere:1"
             f"<br>Status: {station['status']}"
-            f"<br>Available measurements: {station.get('measurements') or 'not verified'}"
         ))
         result, _label = self.callback(app, "discharge-chart.figure")(
             [], "precipitation", "2024-01-01", "2024-01-03",

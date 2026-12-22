@@ -39,6 +39,7 @@ class SyncHistoryBrowserTests(unittest.TestCase):
                         errors = []
                         page.on("pageerror", lambda error: errors.append(str(error)))
                         page.goto(f"http://127.0.0.1:{server.server_port}")
+                        page.locator("#model-frequency-toggle").click()
                         panel = page.locator("#sync-history-panel")
                         summary = page.locator("#sync-history-summary")
                         expect(summary).to_contain_text("Successful")
@@ -85,6 +86,7 @@ class SyncHistoryBrowserTests(unittest.TestCase):
                         expect(previous).to_contain_text("Collapsed polling update", timeout=10000)
                         expect(panel).not_to_have_attribute("open", "")
                         page.reload()
+                        page.locator("#model-frequency-toggle").click()
                         expect(summary).to_contain_text("Successful")
                         expect(panel).not_to_have_attribute("open", "")
                         summary.click()

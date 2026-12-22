@@ -27,6 +27,10 @@ erDiagram
         BOOLEAN discovered
         BOOLEAN manual
     }
+    hourly_station_selections {
+        VARCHAR river_id PK
+        VARCHAR station_id PK
+    }
     stations {
         VARCHAR id PK
         VARCHAR name
@@ -65,6 +69,8 @@ erDiagram
     }
     rivers ||--o{ river_stations : "river_id"
     stations ||--o{ river_stations : "station_id"
+    rivers ||--o{ hourly_station_selections : "river_id"
+    stations ||--o{ hourly_station_selections : "station_id"
     stations ||--o{ series : "station_id"
     series ||--o{ observations : "series_id"
 ```

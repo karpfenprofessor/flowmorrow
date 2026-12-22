@@ -24,12 +24,16 @@ The main menu and the active tab’s submenu stay below the header as you scroll
 
 ## Explore historical measurements
 
-Open **Historical Measurements → Daily** (selected by default) for station controls
-and charts. The **Hourly** subtab is empty for now.
+Open **Historical Measurements → Daily** for station
+controls and charts. **Hourly** shows the same water and weather station
+catalogues and map, with independent saved checkboxes per river. Hourly
+measurement columns and downloads are not implemented yet; Daily selections and
+data are never shown in Hourly.
+Both station maps show only the station name, ID and status in tooltips.
 The **Daily / Hourly** toggle at the right of the **Model** main-menu tab sets
 which historical subtab opens when you enter Historical Measurements (and switches
 it immediately if already open). You can still choose either historical subtab
-manually without changing this default. The toggle starts on Daily on page load;
+manually without changing this default. The toggle starts on Hourly on page load;
 it does not change model preparation, training or stored data.
 
 1. Choose **Gail** or **Isel**. On the first visit, Flowmorrow discovers stations
@@ -41,11 +45,12 @@ it does not change model preparation, training or stored data.
    latest stored discharge date, or the latest measurement date if no discharge
    is stored.
 
-Selections are saved per river and control both downloads and charts. Unchecking
-a station keeps its data. **Reload Available Stations in Catchment Area** resets
-that river's selections and rebuilds its catalogue. Measurements for active
-stations are retained; confirmed closed or unavailable stations and their
-dependent source records are removed.
+Daily selections are saved per river and control Daily downloads and charts.
+Hourly checkboxes are saved separately per river and do not change Daily
+selections or downloads. Unchecking a station keeps its data. **Reload Available
+Stations in Catchment Area** resets that river's Daily and Hourly selections and
+rebuilds its catalogue. Measurements for active stations are retained; confirmed
+closed or unavailable stations and their dependent source records are removed.
 
 | Provider | Measurements | Interpretation |
 | --- | --- | --- |
