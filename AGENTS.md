@@ -16,6 +16,7 @@ Paths below are relative to `src/flowmorrow/`.
 | `providers/` | Fetch and parse provider data (`ehyd.py`, `geosphere.py`); `catchment.py` routes requests. |
 | `sync.py` | Coordinate discovery, downloads, raw archive replacement and sync progress. |
 | `storage/database.py` | DuckDB schema, migrations, queries, transactional imports and prepared snapshots. |
+| `storage/schema_diagram.py` | Generate [docs/database.md](docs/database.md) and declare its app-level table relationships. |
 | `preparation.py` | Validate overlapping dates and manage background preparation. `app/preparation.py` is its UI. |
 | `forecasting/` | Reserved for future forecasting work. |
 
@@ -43,6 +44,10 @@ update the README when commands or user-visible behavior change.
   failed preparation must keep the previous snapshot and source measurements.
 - **Schema changes:** Support existing DuckDB installations as well as fresh
   databases. Check the migration path before changing tables or defaults.
+  Regenerate `docs/database.md` with
+  `uv run --locked python -m flowmorrow.storage.schema_diagram`, and update the
+  sections or app-level relationships in `storage/schema_diagram.py` when
+  tables or joins change. The offline suite checks that the diagram is current.
 
 ## Verification
 

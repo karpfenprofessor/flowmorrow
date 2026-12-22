@@ -89,9 +89,10 @@ successful sync times are shown above the cards.
 ## Local storage
 
 `data/flowmorrow.duckdb` holds normalized measurements and prepared datasets.
-`data/csv/` holds the latest successful raw snapshots: eHYD CSVs and GeoSphere
-JSON envelopes shared by a station's weather series. Syncs add dates and apply
-corrections without dropping dates omitted from a later download.
+See [the database diagram](docs/database.md) for its tables, columns and
+relationships. `data/csv/` holds the latest successful raw snapshots: eHYD CSVs
+and GeoSphere JSON envelopes shared by a station's weather series. Syncs add
+dates and apply corrections without dropping dates omitted from a later download.
 
 Set `FLOWMORROW_DATA_DIR` to use another directory. Run **one app process per
 data directory** because DuckDB locks the database. Local data is ignored by Git.
@@ -108,6 +109,16 @@ Run the default offline suite:
 ```powershell
 uv run --locked python -m unittest discover -s tests -v
 ```
+
+After a schema or relationship change, regenerate
+[docs/database.md](docs/database.md) and update the app-level relationships in
+`storage/schema_diagram.py` if joins changed:
+
+```powershell
+uv run --locked python -m flowmorrow.storage.schema_diagram
+```
+
+The offline suite fails if the committed diagram is out of date.
 
 Browser tests use Playwright and installed Chrome by default. To use another
 installed, supported browser channel, set `FLOWMORROW_BROWSER_CHANNEL`.
