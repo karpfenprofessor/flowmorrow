@@ -67,12 +67,32 @@ erDiagram
         VARCHAR quality_flag
         DOUBLE source_value
     }
+    hourly_series {
+        VARCHAR id PK
+        VARCHAR station_id
+        VARCHAR parameter
+        VARCHAR unit
+        VARCHAR source_path
+        VARCHAR archive_path
+        VARCHAR last_success
+    }
+    hourly_observations {
+        VARCHAR series_id PK
+        TIMESTAMP observed_at PK
+        DOUBLE value
+        VARCHAR original_value
+        VARCHAR ckhs
+        VARCHAR qceq
+        VARCHAR qcol
+    }
     rivers ||--o{ river_stations : "river_id"
     stations ||--o{ river_stations : "station_id"
     rivers ||--o{ hourly_station_selections : "river_id"
     stations ||--o{ hourly_station_selections : "station_id"
     stations ||--o{ series : "station_id"
     series ||--o{ observations : "series_id"
+    stations ||--o{ hourly_series : "station_id"
+    hourly_series ||--o{ hourly_observations : "series_id"
 ```
 
 ## Sync and discovery

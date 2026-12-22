@@ -40,7 +40,7 @@ SECTIONS = (
         "Rivers and measurements",
         "Catalogue, river membership, station selections and source measurements.",
         ("rivers", "river_stations", "hourly_station_selections", "stations", "series",
-         "observations"),
+         "observations", "hourly_series", "hourly_observations"),
     ),
     Section(
         "Sync and discovery",
@@ -66,6 +66,8 @@ RELATIONSHIPS = (
     Relationship("stations", ("id",), "hourly_station_selections", ("station_id",)),
     Relationship("stations", ("id",), "series", ("station_id",)),
     Relationship("series", ("id",), "observations", ("series_id",)),
+    Relationship("stations", ("id",), "hourly_series", ("station_id",)),
+    Relationship("hourly_series", ("id",), "hourly_observations", ("series_id",)),
     Relationship("rivers", ("id",), "sync_runs", ("river_id",)),
     Relationship("sync_runs", ("id",), "sync_items", ("run_id",)),
     Relationship("stations", ("id",), "sync_items", ("station_id",)),

@@ -26,9 +26,9 @@ The main menu and the active tab’s submenu stay below the header as you scroll
 
 Open **Historical Measurements → Daily** for station
 controls and charts. **Hourly** shows the same water and weather station
-catalogues and map, with independent saved checkboxes per river. Hourly
-measurement columns and downloads are not implemented yet; Daily selections and
-data are never shown in Hourly.
+catalogues and map, with independent saved checkboxes per river. Click **Import
+Hourly Data** at the top of Hourly to import local discharge files into DuckDB;
+Daily selections and data are never shown in Hourly.
 Both station maps show only the station name, ID and status in tooltips.
 The **Daily / Hourly** toggle at the right of the **Model** main-menu tab sets
 which historical subtab opens when you enter Historical Measurements (and switches
@@ -51,6 +51,33 @@ selections or downloads. Unchecking a station keeps its data. **Reload Available
 Stations in Catchment Area** resets that river's Daily and Hourly selections and
 rebuilds its catalogue. Measurements for active stations are retained; confirmed
 closed or unavailable stations and their dependent source records are removed.
+
+### Import hourly discharge
+
+Place the extracted `*-discharge-hourly.csv` files and `station-manifest.csv` in
+`data/hourly/extracted/` (under `FLOWMORROW_DATA_DIR` when configured). The manifest
+must contain `river`, `ehyd_station_id`, `status`, `filename`, and `discharge_unit`;
+only `extracted` entries with an exact active station match in the selected
+catchment are imported. Discover the catalogue first if necessary.
+
+Click **Import Hourly Data** to import all matching files for the current river,
+regardless of checkbox selection. **Import log** lists successful, skipped and
+failed files. The station measurement columns are then queried from DuckDB.
+Weather data and hourly charts/downloads are not included.
+
+CSV columns are `YYYY;MM;DD;hh;mm;qobs;ckhs;qceq;qcol`, with discharge in m³/s.
+Timestamps must be unique whole hours; source wall-clock times are preserved
+without assuming a timezone or applying daylight-saving conversions. Empty and
+negative discharge codes become missing values; original values and the three
+quality fields are retained without quality filtering. Completeness counts
+missing hours between the first and last valid readings, inclusive.
+
+Hourly series and timestamped observations have separate tables in the same
+database, leaving Daily sync, charts and preparation unchanged. Re-imports update
+matching timestamps without duplicating rows or removing omitted readings.
+Each file is committed independently; a failed file retains its previous stored
+readings and successful-import timestamp. Source snapshots are saved in
+`data/hourly/archives/` before publication; original extracted files are untouched.
 
 | Provider | Measurements | Interpretation |
 | --- | --- | --- |

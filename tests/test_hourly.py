@@ -120,7 +120,7 @@ class HourlyAppTests(unittest.TestCase):
         return callback(self.app, "hourly-selection-status.children")(
             selected, river, table_rows)
 
-    def test_tables_copy_daily_columns_and_styles_but_leave_measurements_blank(self):
+    def test_tables_copy_daily_styles_without_showing_daily_measurements(self):
         water_daily = find(self.app.layout, "sync-stations-table")
         weather_daily = find(self.app.layout, "weather-stations-table")
         water_hourly = find(self.app.layout, "hourly-water-stations-table")
@@ -142,9 +142,10 @@ class HourlyAppTests(unittest.TestCase):
         self.assertEqual(weather_selected, ["gail:geosphere:9"])
         self.assertEqual(weather_indices, [0])
         for row in water_rows + weather_rows:
-            for field in ("measurements", "downloaded_measurements",
-                          "measurement_completeness", "last_success"):
-                self.assertEqual(row[field], "")
+            self.assertEqual(row["measurements"], "No imported hourly data")
+            self.assertEqual(row["downloaded_measurements"], "None imported")
+            self.assertEqual(row["measurement_completeness"], "None imported")
+            self.assertEqual(row["last_success"], "—")
             self.assertTrue(row["official_status"])
             self.assertTrue(row["catalogue"])
         # Daily keeps its own selection and measurement information.

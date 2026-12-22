@@ -43,6 +43,16 @@ class Database:
                 series_id VARCHAR, day DATE, value DOUBLE, last_sync VARCHAR,
                 PRIMARY KEY (series_id, day)
             );
+            CREATE TABLE IF NOT EXISTS hourly_series (
+                id VARCHAR PRIMARY KEY, station_id VARCHAR, parameter VARCHAR,
+                unit VARCHAR, source_path VARCHAR, archive_path VARCHAR,
+                last_success VARCHAR
+            );
+            CREATE TABLE IF NOT EXISTS hourly_observations (
+                series_id VARCHAR, observed_at TIMESTAMP, value DOUBLE,
+                original_value VARCHAR, ckhs VARCHAR, qceq VARCHAR, qcol VARCHAR,
+                PRIMARY KEY (series_id, observed_at)
+            );
             CREATE TABLE IF NOT EXISTS sync_runs (
                 id VARCHAR PRIMARY KEY, started_at VARCHAR, finished_at VARCHAR,
                 status VARCHAR, message VARCHAR
@@ -523,7 +533,7 @@ class Database:
     def hourly_stations(self, river="gail"):
         """Catalogue rows for the Hourly tab with its own saved selections."""
         get_river(river)
-        return self.query("""
+        stations = self.query("""
             SELECT s.*, rs.river_id,
                    (hs.station_id IS NOT NULL) AS sync_enabled
             FROM stations s
@@ -533,6 +543,62 @@ class Database:
             WHERE rs.river_id=?
             ORDER BY s.watercourse, s.name
         """, [river])
+        coverage = self.query("""
+            SELECT h.id, h.station_id, h.parameter, h.unit, 'hourly' AS frequency,
+                   h.last_success,
+                   CAST(min(o.observed_at) AS VARCHAR) AS first_day,
+                   CAST(max(o.observed_at) AS VARCHAR) AS last_day,
+                   date_diff('hour', min(o.observed_at), max(o.observed_at)) + 1
+                       AS expected_values,
+                   count(o.observed_at) AS valid_values
+            FROM hourly_series h
+            JOIN river_stations rs ON rs.station_id=h.station_id
+            LEFT JOIN hourly_observations o ON o.series_id=h.id AND o.value IS NOT NULL
+            WHERE rs.river_id=?
+            GROUP BY h.id, h.station_id, h.parameter, h.unit, h.last_success
+            ORDER BY h.parameter, h.id
+        """, [river])
+        for station in stations:
+            summaries = [row for row in coverage if row["station_id"] == station["id"]]
+            for row in summaries:
+                expected = row["expected_values"]
+                row["missing_values"] = expected - row["valid_values"] if expected else None
+                row["missing_percentage"] = (
+                    100 * row["missing_values"] / expected if expected else None)
+            station["downloaded_measurements"] = summaries
+            station["measurements"] = ", ".join(
+                f"{row['parameter']} (hourly)" for row in summaries)
+            station["last_success"] = max(
+                (row["last_success"] for row in summaries), default=None)
+        return stations
+
+    def import_hourly_values(self, station_id, values, source_path, archive_path):
+        """Publish one validated file atomically, retaining omitted timestamps."""
+        series_id = f"{station_id}:discharge:hourly"
+        with self.transaction() as con:
+            if not con.execute("""
+                SELECT 1 FROM stations
+                WHERE id=? AND NOT closed AND catalog_available AND kind='water'
+            """, [station_id]).fetchone():
+                raise ValueError(f"Station {station_id} is no longer available")
+            con.register("hourly_import_values", values)
+            try:
+                con.execute("""
+                    INSERT INTO hourly_series VALUES (?, ?, 'discharge', 'm³/s', ?, ?, ?)
+                    ON CONFLICT (id) DO UPDATE SET
+                        source_path=excluded.source_path, archive_path=excluded.archive_path,
+                        last_success=excluded.last_success
+                """, [series_id, station_id, str(source_path), str(archive_path), now()])
+                con.execute("""
+                    INSERT INTO hourly_observations
+                    SELECT ?, observed_at, value, original_value, ckhs, qceq, qcol
+                    FROM hourly_import_values
+                    ON CONFLICT (series_id, observed_at) DO UPDATE SET
+                        value=excluded.value, original_value=excluded.original_value,
+                        ckhs=excluded.ckhs, qceq=excluded.qceq, qcol=excluded.qcol
+                """, [series_id])
+            finally:
+                con.unregister("hourly_import_values")
 
     def hourly_enabled_ids(self, river="gail"):
         get_river(river)
@@ -603,8 +669,10 @@ class Database:
         inactive = "SELECT id FROM stations WHERE closed OR NOT catalog_available"
         con.execute(f"DELETE FROM observations WHERE series_id IN "
                     f"(SELECT id FROM series WHERE station_id IN ({inactive}))")
+        con.execute(f"DELETE FROM hourly_observations WHERE series_id IN "
+                    f"(SELECT id FROM hourly_series WHERE station_id IN ({inactive}))")
         for table in ("series", "sync_items", "river_stations",
-                      "hourly_station_selections"):
+                      "hourly_station_selections", "hourly_series"):
             con.execute(f"DELETE FROM {table} WHERE station_id IN ({inactive})")
         con.execute(f"DELETE FROM stations WHERE id IN ({inactive})")
 

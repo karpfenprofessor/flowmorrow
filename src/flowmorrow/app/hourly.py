@@ -1,36 +1,63 @@
-"""Hourly station catalogue, saved selections and map.
+"""Hourly file import, saved measurement summaries, selections and map."""
 
-Hourly measurements and downloads are not implemented yet. Table measurement
-columns and map tooltips are intentionally free of Daily data.
-"""
+from uuid import uuid4
 
-from dash import Input, Output, State, html, no_update
+from dash import Input, Output, State, dcc, html, no_update, set_props
 
 from flowmorrow.app.stations import (
-    empty_measurement_fields, selected_station_ids, station_rows, station_table_layout,
+    daily_measurement_fields, selected_station_ids, station_rows, station_table_layout,
 )
 from flowmorrow.app.views import station_map, station_map_panel
+from flowmorrow.hourly import HourlyImporter
 
 
 def station_measurement_fields(station):
-    """Blank measurement cells; later the hourly backend can provide summaries here."""
-    return empty_measurement_fields(station)
+    fields = daily_measurement_fields(station)
+    if not station["measurements"]:
+        fields["measurements"] = "No imported hourly data"
+    if not station["downloaded_measurements"]:
+        fields["downloaded_measurements"] = "None imported"
+        fields["measurement_completeness"] = "None imported"
+    else:
+        for field in ("downloaded_measurements", "measurement_completeness"):
+            fields[field] = fields[field].replace("Not downloaded", "No valid readings")
+    return fields
 
 
 def layout(map_builder=station_map):
     return html.Main([
+        dcc.Store(id="hourly-import-result"),
+        html.Section([
+            html.P([
+                "Import hourly discharge files from data/hourly/extracted into the database "
+                "for the selected catchment. Stations are matched by exact eHYD ID using "
+                "station-manifest.csv. All matching files are imported, regardless of "
+                "checkbox selection. No network downloads are made.",
+                html.Br(),
+                "Re-importing updates matching timestamps and keeps readings omitted from "
+                "later files. Failed files keep their previous stored data. Daily measurements "
+                "and selections are unchanged. Table coverage is queried from the database.",
+            ], className="reload-description"),
+            html.Button("Import Hourly Data", id="hourly-import-button", n_clicks=0,
+                        className="reload-button"),
+            html.Details([
+                html.Summary("Import log"),
+                html.Pre(id="hourly-import-log", children="", role="log",
+                         **{"aria-live": "polite"}),
+            ], className="log-panel"),
+        ], className="panel station-panel reload-panel"),
         html.Section([
             html.H2("Water Stations in the Catchment Area"),
             html.P("Check stations to include them in hourly views. Hourly selections are saved "
                    "per river and do not change Daily selections or downloads. All new stations "
-                   "start unchecked. Measurement information is not available yet.",
+                   "start unchecked. Importing files is independent of these selections.",
                    className="reload-description"),
             html.Div(id="hourly-selection-status", role="status"),
             station_table_layout(table_id="hourly-water-stations-table", hourly=True),
             html.Br(),
             html.H2("Weather Stations in the Catchment Area"),
             html.Div("GeoSphere Austria hourly station catalogue. Check stations independently "
-                     "of Daily selections. Hourly measurement information is not available yet.",
+                     "of Daily selections. The local discharge files do not contain weather data.",
                      className="reload-description"),
             html.Div(id="hourly-weather-selection-status", role="status"),
             station_table_layout(weather=True, table_id="hourly-weather-stations-table",
@@ -49,6 +76,29 @@ def _table_outputs(stations):
 
 
 def register_callbacks(app, database, map_builder=station_map):
+    importer = HourlyImporter(database)
+
+    @app.callback(
+        Input("hourly-import-button", "n_clicks"),
+        State("river-selector", "value"), prevent_initial_call=True,
+        running=[(Output("hourly-import-button", "disabled"), True, False),
+                 (Output("hourly-import-button", "children"), "Importing…", "Import Hourly Data")],
+    )
+    def import_files(clicks, river):
+        if clicks:
+            log = importer.run(river)
+            set_props("hourly-import-result", {
+                "data": {"river": river, "log": log, "id": uuid4().hex},
+            })
+
+    @app.callback(
+        Output("hourly-import-log", "children"),
+        Input("hourly-import-result", "data"),
+        Input("river-selector", "value"),
+    )
+    def import_log(result, river):
+        return result["log"] if result and result["river"] == river else ""
+
     @app.callback(
         Output("hourly-water-stations-table", "data"),
         Output("hourly-water-stations-table", "selected_row_ids"),
@@ -58,8 +108,9 @@ def register_callbacks(app, database, map_builder=station_map):
         Output("hourly-weather-stations-table", "selected_rows"),
         Input("stations-data", "data"),
         Input("river-selector", "value"),
+        Input("hourly-import-result", "data"),
     )
-    def update_tables(_stations, river):
+    def update_tables(_stations, river, _result=None):
         return _table_outputs(database.hourly_stations(river))
 
     @app.callback(

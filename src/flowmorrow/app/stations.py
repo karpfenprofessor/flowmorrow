@@ -20,10 +20,14 @@ def station_table_layout(weather=False, table_id=None, hourly=False):
     ]
     if hourly:
         measurement_help = {
-            "measurements": "Hourly measurement availability will be listed here when available.",
-            "downloaded_measurements": "Hourly measurement downloads will be listed here when available.",
-            "measurement_completeness": "Hourly measurement completeness will be listed here when available.",
-            "last_success": "The last successful hourly download will be shown here when available.",
+            "measurements": "Hourly measurement types successfully imported into the database.",
+            "downloaded_measurements": "First and last stored non-missing hourly timestamps per series, "
+                                       "as supplied by the files (no timezone conversion). Gaps may exist.",
+            "measurement_completeness": "Expected hours between the first and last stored non-missing "
+                                        "timestamps, inclusive. Missing includes null values and absent "
+                                        "hours. Percentage = missing / expected × 100.",
+            "last_success": "When the last successful hourly file import finished (UTC), "
+                             "not the timestamp of the latest measurement.",
         }
     else:
         measurement_help = {
