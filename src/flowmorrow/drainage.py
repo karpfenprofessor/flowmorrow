@@ -29,3 +29,21 @@ def get_drainage(river_id):
     """
     get_river(river_id)
     return DRAINAGE.get(river_id, {}).copy()
+
+
+def upstream_gauges(river_id, target):
+    """Return all configured ancestors, not just immediate tributaries."""
+    links = get_drainage(river_id)
+    if target not in links:
+        raise ValueError("This target has no configured drainage mapping.")
+    found = set()
+    pending = [target]
+    while pending:
+        downstream = pending.pop()
+        for station, destination in links.items():
+            if destination == downstream:
+                if station == target or station in found:
+                    raise ValueError("Drainage configuration contains a cycle.")
+                found.add(station)
+                pending.append(station)
+    return sorted(found)

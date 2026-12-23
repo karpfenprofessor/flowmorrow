@@ -472,3 +472,4 @@ summary { cursor: pointer; margin: 20px 0 12px; }
 .forecast-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; margin-top: 20px; }
 .forecast-card { min-width: 0; }
 .forecast-card h3 { margin-top: 0; }
+.training-model-path { display: block; overflow-wrap: anywhere; font-size: 12px; }

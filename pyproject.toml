@@ -12,6 +12,8 @@ dependencies = [
     "duckdb>=1.2,<2",
     "httpx>=0.28,<1",
     "pandas>=2.2,<4",
+    "lightgbm>=4.6,<5",
+    "scikit-learn>=1.6,<2",
     "shapely>=2.0,<3",
     "plotly>=6,<7",
 ]

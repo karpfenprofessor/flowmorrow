@@ -161,9 +161,9 @@ its tributary joins below Nötsch, rather than flowing through that gauge.
 A `None` target marks the terminal **configured gauge**, not the physical
 catchment outlet. An absent station means unmapped connectivity; Isel is not
 mapped yet. Faak-Poglitsch and Presseggen-See are intentionally omitted.
-These links are metadata for future training, not travel times or instructions
-to sum discharge. They do not currently alter the UI, station selections,
-preparation or stored measurements.
+Training uses these links to resolve upstream inputs automatically. They are
+not travel times or instructions to sum discharge, and do not change station
+selections, preparation or stored measurements.
 
 ## Prepare and chart daily or hourly data
 
@@ -204,6 +204,52 @@ restores the full saved range. Date filters include every hour of the final day.
 Hourly charts initially show the last 31 calendar days and label the saved time
 basis, with hours in hover text. The snapshot survives restarts and later
 source-data revisions until you prepare again.
+
+## Train an hourly discharge model
+
+Open **Model → Training** with the toggle set to **Hourly**. Choose a prepared
+water station and click **Train model**. The dropdown lists gauges with valid
+prepared discharge and a drainage mapping. Upstream gauges are resolved
+automatically, including indirect upstream gauges and tributaries; there is no
+second station picker. Training explains any missing upstream inputs. Isel is
+not mapped yet.
+
+First prepare one discharge series in m³/s for the target and every configured
+upstream gauge, plus hourly precipitation (mm) and air temperature (°C). Inputs
+must have a confirmed UTC time basis. Training reads only the saved preparation,
+not the current station checkbox selections. Daily training is not supported.
+
+One background job at a time builds features in DuckDB and fits a LightGBM
+regressor. It uses 72 hours of recent discharge and weather, observed future
+weather, and the lead hour (1–60); calendar date and clock hour are not model
+inputs. Historical cutoffs are sampled every seven hours so all clock hours
+are represented without expanding every historical hour into 60 rows. Missing
+labels and cutoffs without target discharge are omitted. Missing discharge
+inputs remain missing. Past temperature interpolation is conservatively
+excluded to avoid using observations after the cutoff. Fallback precipitation
+zeros are counted separately and excluded from rainfall totals.
+
+The oldest 80% of the prepared time range supplies training examples whose
+target times are before the split. Holdout cutoffs start at the split, preventing
+target overlap. The result shows mean absolute error (MAE, m³/s), overall and by
+lead, compared with carrying the cutoff discharge forward. At least 1,000
+training rows and 200 holdout rows are required. If at least three separate
+held-out high-flow events exist, the manifest also records a comparison without
+upstream inputs. These are exploratory checks with observed future weather, not
+weather forecast accuracy or proof of flood forecasting reliability.
+
+After evaluation the model is refitted on all usable rows and saved under
+`data/models/<river>/hourly/<station-id>/` (or `FLOWMORROW_DATA_DIR`).
+`current.json` records its model filename, preparation run, input series,
+ordered features, settings and evaluation results. Successful publication
+atomically replaces that manifest; training or saving failures retain the previous
+model. After successful publication, older generated model files for that station
+are removed. Cleanup failures are reported in Training without deactivating the
+new model; a later successful retrain retries cleanup. Other stations and unrelated
+files are untouched. The saved model can be reloaded with
+`flowmorrow.forecasting.training.load_model(database, river, station_id)`,
+which returns a LightGBM Booster and its manifest. Live discharge predictions
+from weather forecasts are a subsequent feature.
 
 ## Weather forecast
 

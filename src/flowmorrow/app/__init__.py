@@ -7,7 +7,7 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from flowmorrow import __version__
 from flowmorrow.app.history import duration, history_view
-from flowmorrow.app import hourly, weather
+from flowmorrow.app import hourly, training, weather
 from flowmorrow.app.preparation import (
     layout as preparation_layout, register_callbacks as register_preparation_callbacks,
 )
@@ -45,7 +45,8 @@ def create_app(database=None, sync_manager=None) -> Dash:
                 html.Span("Idle", id="activity-label", className="visually-hidden"),
             ], id="global-activity", className="global-activity", role="status",
                 title="Idle", **{"aria-live": "polite", "data-active": "false",
-                               "data-busy": "false", "data-preparing": "false"}),
+                               "data-busy": "false", "data-preparing": "false",
+                               "data-training": "false"}),
             html.Div([
                 dcc.Dropdown(id="river-selector", options=[
                     {"label": r.label, "value": r.id} for r in RIVERS.values()],
@@ -172,7 +173,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
                          parent_className="model-subtabs", children=[
                     dcc.Tab(label="Preparation", value="preparation", children=[preparation_layout()],
                             className="model-subtab", selected_className="model-subtab--selected"),
-                    dcc.Tab(label="Training", value="training", children=[],
+                    dcc.Tab(label="Training", value="training", children=[training.layout()],
                             className="model-subtab", selected_className="model-subtab--selected"),
                 ]),
             ]),
@@ -189,8 +190,8 @@ def create_app(database=None, sync_manager=None) -> Dash:
             html.Span("Hourly", className="frequency-hourly"),
         ], id="model-frequency-toggle", className="model-frequency-toggle",
             n_clicks=0, type="button", role="switch",
-            title="Frequency for model preparation and the default Historical Measurements subtab",
-            **{"aria-label": "Hourly frequency for model preparation and Historical Measurements",
+            title="Frequency for model preparation, training and the default Historical Measurements subtab",
+            **{"aria-label": "Hourly frequency for model preparation, training and Historical Measurements",
                 "aria-checked": "true", "data-frequency": "hourly"}),
         dcc.Store(id="sync-request"),
         dcc.Store(id="forecast-result"),
@@ -480,6 +481,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         return chart(rows, parameter, start, end), label
 
     register_preparation_callbacks(app, database)
+    training.register_callbacks(app, database)
     hourly.register_callbacks(app, database, station_map, manager)
     weather.register_callbacks(app, database)
     return app

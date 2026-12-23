@@ -9,7 +9,7 @@
         const indicator = document.getElementById("global-activity");
         if (!indicator) return;
         const active = pending > 0 || indicator.dataset.busy === "true"
-            || indicator.dataset.preparing === "true";
+            || indicator.dataset.preparing === "true" || indicator.dataset.training === "true";
         clearTimeout(timer);
         if (active === (indicator.dataset.active === "true")) return;
         // Debounce both edges: fast calls never flash, chained calls stay lit.
@@ -27,7 +27,8 @@
             const body = JSON.parse(options?.body);
             const changed = body.changedPropIds || [];
             return !(changed.length === 1
-                && ["sync-poll.n_intervals", "preparation-poll.n_intervals"].includes(changed[0]));
+                && ["sync-poll.n_intervals", "preparation-poll.n_intervals",
+                    "training-poll.n_intervals"].includes(changed[0]));
         } catch {
             return true;
         }
@@ -51,7 +52,7 @@
     const start = () => {
         new MutationObserver(update).observe(document.body, {
             childList: true, subtree: true, attributes: true,
-            attributeFilter: ["data-busy", "data-preparing"],
+            attributeFilter: ["data-busy", "data-preparing", "data-training"],
         });
         update();
     };
