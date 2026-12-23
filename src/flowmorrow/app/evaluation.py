@@ -11,7 +11,7 @@ from plotly.subplots import make_subplots
 from flowmorrow.forecasting.evaluation import (
     chart_window, date_window, model_options, replay, timestamp,
 )
-from flowmorrow.forecasting.training import saved_model
+from flowmorrow.forecasting.training import configuration_label, saved_model, saved_models
 
 
 def empty_chart(message):
@@ -36,6 +36,11 @@ def layout():
                     html.Label("Water station", htmlFor="evaluation-target"),
                     dcc.Dropdown(id="evaluation-target", options=[], value=None,
                                  clearable=False, placeholder="Choose a station with a saved model"),
+                ]),
+                html.Div([
+                    html.Label("Model", htmlFor="evaluation-model"),
+                    dcc.Dropdown(id="evaluation-model", options=[], value=None,
+                                 clearable=False, placeholder="Choose a saved input configuration"),
                 ]),
                 html.Div([
                     html.Label("Date range (UTC, inclusive)"),
@@ -168,6 +173,8 @@ def register_callbacks(app, database):
         Output("evaluation-context", "data"),
         Output("evaluation-dates", "start_date"), Output("evaluation-dates", "end_date"),
         Output("evaluation-model-status", "children"),
+        Output("evaluation-model", "options"), Output("evaluation-model", "value"),
+        Output("evaluation-model", "disabled"),
         Input("river-selector", "value"), Input("model-frequency-toggle", "data-frequency"),
         Input("main-tabs", "value"), Input("model-tabs", "value"),
         Input("evaluation-target", "value"), Input("training-poll", "n_intervals"),
@@ -175,22 +182,32 @@ def register_callbacks(app, database):
         Input("evaluation-previous", "n_clicks"), Input("evaluation-next", "n_clicks"),
         Input("evaluation-dates", "start_date"), Input("evaluation-dates", "end_date"),
         State("evaluation-context", "data"),
+        Input("evaluation-model", "value"),
     )
     def refresh(river, frequency, main_tab, model_tab, target, _tick, _prep_tick,
-                _previous_clicks, _next_clicks, start_date, end_date, previous):
+                _previous_clicks, _next_clicks, start_date, end_date, previous, model_id=None):
         if frequency != "hourly":
-            return [], None, True, None, None, None, "Switch to Hourly to evaluate a model."
+            return [], None, True, None, None, None, "Switch to Hourly to evaluate a model.", [], None, True
         if main_tab != "model" or model_tab != "evaluation":
-            return (no_update,) * 7
+            return (no_update,) * 10
         try:
             options = model_options(database, river)
             same_river = previous and previous["river"] == river
             chosen = target if same_river and target in {o["value"] for o in options} else (
                 options[0]["value"] if options else None)
-            manifest = saved_model(database, river, chosen)
+            models = saved_models(database, river, chosen)
+            same_station = same_river and previous["target"] == chosen
+            manifest = next((row for row in models if same_station
+                             and row["configuration_id"] == model_id), models[0] if models else None)
             if not manifest:
-                return options, None, True, None, None, None, "Train an hourly model for this river first."
+                return (options, None, True, None, None, None,
+                        "Train an hourly model for this river first.", [], None, True)
+            model_options_list = [{
+                "label": configuration_label(row) + " · " + row["trained_at"][:19],
+                "value": row["configuration_id"],
+            } for row in models]
             context = {"river": river, "target": chosen, "model_file": manifest["model_file"],
+                       "configuration_id": manifest["configuration_id"],
                        "preparation_run_id": manifest["preparation_run_id"]}
             summary = database.prepared_summary(river, "hourly")
             context["current_preparation_run_id"] = summary["run_id"] if summary else None
@@ -207,9 +224,10 @@ def register_callbacks(app, database):
                     start if update_dates and start != start_date else no_update,
                     end if update_dates and end != end_date else no_update,
                     f"Saved {manifest['trained_at'][:19]} · UTC · "
-                    f"Prepared snapshot {manifest['preparation_run_id']}")
+                    f"Prepared snapshot {manifest['preparation_run_id']}",
+                    model_options_list, manifest["configuration_id"], False)
         except (ValueError, OSError, KeyError) as exc:
-            return [], None, True, None, None, None, str(exc)
+            return [], None, True, None, None, None, str(exc), [], None, True
 
     @app.callback(
         Output("evaluation-previous", "disabled"), Output("evaluation-next", "disabled"),
@@ -219,7 +237,8 @@ def register_callbacks(app, database):
     def navigation(context, start, end):
         if not context or not start or not end:
             return True, True
-        manifest = saved_model(database, context["river"], context["target"])
+        manifest = saved_model(database, context["river"], context["target"],
+                               context.get("configuration_id"))
         if not manifest or timestamp(end) < timestamp(start):
             return True, True
         return (timestamp(start).date() <= timestamp(manifest["first_at"]).date(),
@@ -233,10 +252,12 @@ def register_callbacks(app, database):
         Input("river-selector", "value"), Input("model-frequency-toggle", "data-frequency"),
         Input("evaluation-target", "value"),
         State("evaluation-chart", "relayoutData"),
+        Input("evaluation-model", "value"),
     )
-    def render(context, start, end, click, river, frequency, target, relayout=None):
+    def render(context, start, end, click, river, frequency, target, relayout=None, model_id=None):
         if (not context or context["river"] != river or frequency != "hourly"
-                or context["target"] != target):
+                or context["target"] != target
+                or model_id is not None and context.get("configuration_id") != model_id):
             return empty_chart("Choose a saved hourly model."), "", empty_chart("No evaluation selected."), []
         if ctx.triggered_id == "evaluation-chart":
             # Unified hover can put temperature before discharge in clickData.
@@ -246,7 +267,7 @@ def register_callbacks(app, database):
                 return (no_update,) * 4
         else:
             point = None
-        manifest = saved_model(database, river, context["target"])
+        manifest = saved_model(database, river, context["target"], context.get("configuration_id"))
         metrics_figure, cards = lead_chart(manifest) if manifest else (
             empty_chart("No saved evaluation selected."), [])
         if not start or not end:

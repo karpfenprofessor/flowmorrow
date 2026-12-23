@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 import os
 import re
@@ -39,7 +40,33 @@ def target_options(summary, river):
             for sid, name in sorted(stations.items(), key=lambda item: (item[1], item[0]))]
 
 
-def resolve_inputs(summary, river, target):
+def selectable_measurements(summary, river, target):
+    """Prepared predictors supported by the feature builder for this target."""
+    upstream = upstream_gauges(river, target)
+    return sorted([
+        row for row in (summary or {}).get("measurements", [])
+        if row["valid_count"] > 0 and (
+            row["kind"] == "water" and row["parameter"] == "discharge"
+            and row["station_id"] in upstream
+            or row["kind"] == "weather"
+            and row["parameter"] in ("precipitation", "air_temperature"))
+    ], key=lambda row: (row["parameter"], row["station_name"], row["series_id"]))
+
+
+def configuration_id(inputs):
+    series = sorted(row["series_id"] for row in
+                    [inputs["target"], *inputs["upstream"], *inputs["weather"]])
+    return sha256(json.dumps(series, separators=(",", ":")).encode()).hexdigest()[:24]
+
+
+def configuration_label(manifest):
+    inputs = manifest["inputs"]
+    rows = [*inputs["upstream"], *inputs["weather"]]
+    return ("Target discharge only" if not rows else " + ".join(
+        f"{row['station_name']} · {row['parameter']}" for row in rows))
+
+
+def resolve_inputs(summary, river, target, selected_series=None):
     """Use only the published snapshot, never current catalogue selections."""
     upstream = upstream_gauges(river, target)
     if not summary or summary["frequency"] != "hourly":
@@ -47,6 +74,17 @@ def resolve_inputs(summary, river, target):
     if summary["time_basis"] != "UTC":
         raise ValueError("Training requires hourly inputs with a confirmed UTC time basis.")
     measurements = summary["measurements"]
+    if selected_series is not None:
+        selected = set(selected_series)
+        available = {row["series_id"] for row in selectable_measurements(summary, river, target)}
+        if selected - available:
+            raise ValueError("Selected measurements are no longer available. Refresh the selection.")
+        measurements = [row for row in measurements if row["series_id"] in selected
+                        or row["station_id"] == target and row["kind"] == "water"
+                        and row["parameter"] == "discharge"]
+        upstream = [sid for sid in upstream if any(
+            row["station_id"] == sid and row["kind"] == "water"
+            and row["parameter"] == "discharge" for row in measurements)]
     discharge = []
     missing = []
     for sid in [target, *upstream]:
@@ -67,7 +105,7 @@ def resolve_inputs(summary, river, target):
     weather = sorted([row for row in measurements if row["kind"] == "weather"
                       and row["parameter"] in ("precipitation", "air_temperature")
                       and row["valid_count"] > 0], key=lambda row: row["series_id"])
-    if {row["parameter"] for row in weather} != {"precipitation", "air_temperature"}:
+    if selected_series is None and {row["parameter"] for row in weather} != {"precipitation", "air_temperature"}:
         raise ValueError("Prepare hourly precipitation and air temperature inputs.")
     seen = set()
     for row in weather:
@@ -81,13 +119,14 @@ def resolve_inputs(summary, river, target):
     return {"target": discharge[0], "upstream": discharge[1:], "weather": weather}
 
 
-def read_snapshot(database, river, target, expected_run, *, start=None, end=None):
+def read_snapshot(database, river, target, expected_run, *, start=None, end=None,
+                  selected_series=None):
     """Copy under the shared lock; feature building and fitting never hold it."""
     with database.lock:
         summary = database.prepared_summary(river, "hourly")
         if not summary or summary["run_id"] != expected_run:
             raise ValueError("Preparation changed. Refresh the target selection and try again.")
-        inputs = resolve_inputs(summary, river, target)
+        inputs = resolve_inputs(summary, river, target, selected_series)
         series = [inputs["target"], *inputs["upstream"], *inputs["weather"]]
         ids = [row["series_id"] for row in series]
         placeholders = ",".join("?" for _ in ids)
@@ -209,8 +248,8 @@ def build_rows(observations, inputs, settings=None, *, cutoff=None):
                 SELECT p.observed_at AS cutoff_time,
                     p.observed_at + INTERVAL '{lead} hours' AS target_time,
                     f.target, p.discharge_now, {lead}::DOUBLE AS lead_hour,
-                    {', '.join('p.' + name for name in feature_names)},
-                    {', '.join('f.' + name for name in names)}
+                    {', '.join(['p.' + name for name in feature_names]
+                               + ['f.' + name for name in names])}
                 FROM past p JOIN future f USING (observed_at)
                 WHERE p.observed_at >= (SELECT min(observed_at) FROM wide) + INTERVAL '{history - 1} hours'
                     AND {cutoff_filter}
@@ -291,20 +330,32 @@ def model_directory(database, river, target):
     return database.directory / "models" / river / "hourly" / target
 
 
-def saved_model(database, river, target):
+def saved_models(database, river, target):
     if not target or target not in get_drainage(river):
-        return None
+        return []
     directory = model_directory(database, river, target)
-    try:
-        manifest = json.loads((directory / "current.json").read_text(encoding="utf-8"))
-        manifest["model_path"] = str(directory / manifest["model_file"])
-        return manifest
-    except FileNotFoundError:
-        return None
+    paths = [directory / "current.json", *sorted(directory.glob("config-*/current.json"))]
+    models = {}
+    for path in paths:
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        manifest["model_path"] = str(path.parent / manifest["model_file"])
+        if "inputs" in manifest:
+            manifest["configuration_id"] = configuration_id(manifest["inputs"])
+        key = manifest.get("configuration_id", "legacy")
+        models[key] = manifest
+    return sorted(models.values(), key=lambda row: row.get("trained_at", ""), reverse=True)
 
 
-def load_model(database, river, target):
-    manifest = saved_model(database, river, target)
+def saved_model(database, river, target, config_id=None):
+    return next((model for model in saved_models(database, river, target)
+                 if config_id is None or model.get("configuration_id") == config_id), None)
+
+
+def load_model(database, river, target, config_id=None):
+    manifest = saved_model(database, river, target, config_id)
     if not manifest:
         raise ValueError("No saved model for this station.")
     return Booster(model_file=manifest["model_path"]), manifest
@@ -312,6 +363,10 @@ def load_model(database, river, target):
 
 def publish_model(database, river, target, model, manifest, run_id):
     directory = model_directory(database, river, target)
+    config_id = configuration_id(manifest["inputs"]) if "inputs" in manifest else None
+    if config_id:
+        directory = directory / f"config-{config_id}"
+        manifest = {**manifest, "configuration_id": config_id}
     directory.mkdir(parents=True, exist_ok=True)
     filename = f"{run_id}.lightgbm.txt"
     temporary = directory / f"{run_id}.json.tmp"
@@ -338,7 +393,7 @@ def publish_model(database, river, target, model, manifest, run_id):
                     warnings.append(f"Could not remove older model {path.name}: {exc}")
     except OSError as exc:
         warnings.append(f"Could not finish older-model cleanup: {exc}")
-    saved = saved_model(database, river, target)
+    saved = saved_model(database, river, target, config_id)
     saved["cleanup_warnings"] = warnings
     return saved
 
@@ -360,7 +415,8 @@ class TrainingManager:
         with self.state_lock:
             return deepcopy({"run": self.states.get((river, target)), "busy": self.busy})
 
-    def start(self, river, target, preparation_run, frequency="hourly", background=True):
+    def start(self, river, target, preparation_run, frequency="hourly", background=True,
+              selected_series=None):
         if frequency != "hourly":
             raise ValueError("Switch to Hourly to train a model.")
         upstream_gauges(river, target)
@@ -372,6 +428,7 @@ class TrainingManager:
         with self.state_lock:
             self.states[key] = {
                 "id": run_id, "river": river, "target": target, "preparation_run": preparation_run,
+                "selected_series": deepcopy(selected_series),
                 "status": "running", "message": "Starting training…", "events": [],
                 "started_at": datetime.now(timezone.utc).isoformat(),
                 "steps": [{"id": sid, "title": title, "description": description,
@@ -401,7 +458,10 @@ class TrainingManager:
         river, target = key
         try:
             self._report(key, "validate", "running", "Reading the saved hourly preparation…")
-            summary, inputs, observations = read_snapshot(self.database, river, target, preparation_run)
+            selected = self.states[key]["selected_series"]
+            kwargs = {"selected_series": selected} if selected is not None else {}
+            summary, inputs, observations = read_snapshot(
+                self.database, river, target, preparation_run, **kwargs)
             self._report(key, "validate", "completed",
                          f"Snapshot {summary['run_id']} · {len(inputs['upstream'])} upstream gauges.")
             self._report(key, "features", "running", "Building historical cutoff/lead rows in DuckDB…")

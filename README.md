@@ -214,10 +214,20 @@ automatically, including indirect upstream gauges and tributaries; there is no
 second station picker. Training explains any missing upstream inputs. Isel is
 not mapped yet.
 
-First prepare one discharge series in m³/s for the target and every configured
-upstream gauge, plus hourly precipitation (mm) and air temperature (°C). Inputs
-must have a confirmed UTC time basis. Training reads only the saved preparation,
-not the current station checkbox selections. Daily training is not supported.
+First prepare one discharge series in m³/s for the target. In Training, choose
+which additional prepared measurements to include: configured upstream discharge
+gauges, hourly precipitation (mm), and air temperature (°C). All available
+predictors start checked; target discharge is always required. Other inputs are
+optional, including training with target discharge alone. Inputs must have a
+confirmed UTC time basis. Training reads only the saved preparation, not the
+current Historical Measurements station selections. Daily training is not supported.
+
+Each target/input-series selection has its own saved model. Unchecking temperature
+and training again retains the model with temperature, so both can be evaluated.
+Retraining the same selection replaces only that selection's model on success.
+Checkbox order and preparation date do not create a new selection. For a useful
+comparison, train both selections from the same prepared snapshot and compare
+their held-out errors, not the final-refit replay.
 
 One background job at a time builds features in DuckDB and fits a LightGBM
 regressor. It uses 72 hours of recent discharge and weather, observed future
@@ -239,22 +249,29 @@ upstream inputs. These are exploratory checks with observed future weather, not
 weather forecast accuracy or proof of flood forecasting reliability.
 
 After evaluation the model is refitted on all usable rows and saved under
-`data/models/<river>/hourly/<station-id>/` (or `FLOWMORROW_DATA_DIR`).
+`data/models/<river>/hourly/<station-id>/config-<selection-id>/`
+(or `FLOWMORROW_DATA_DIR`).
 `current.json` records its model filename, preparation run, input series,
 ordered features, settings and evaluation results. Successful publication
 atomically replaces that manifest; training or saving failures retain the previous
 model. After successful publication, older generated model files for that station
 are removed. Cleanup failures are reported in Training without deactivating the
-new model; a later successful retrain retries cleanup. Other stations and unrelated
-files are untouched. The saved model can be reloaded with
+new model; a later successful retrain retries cleanup. Other selections, stations
+and unrelated files are untouched. Existing station-level `current.json` models
+remain available without migration. The saved model can be reloaded with
 `flowmorrow.forecasting.training.load_model(database, river, station_id)`,
-which returns a LightGBM Booster and its manifest. Live discharge predictions
+which returns the most recently trained LightGBM Booster and its manifest.
+Pass an optional `config_id` to load a specific selection; `saved_models` lists
+the available manifests and their configuration IDs. Live discharge predictions
 from weather forecasts are a subsequent feature.
 
 ## Evaluate a saved hourly model
 
-Open **Model → Evaluation** with **Hourly** selected. Choose a station with a saved
-model and an inclusive date range. Use the arrows beside the date picker to open
+Open **Model → Evaluation** with **Hourly** selected. Choose a station, a saved
+input configuration in the **Model** dropdown, and an inclusive date range.
+Metrics, lead-hour errors and replay use that selected model's exact inputs.
+Replacing preparation keeps saved metrics available, but replay requires retraining
+against the new snapshot. Use the arrows beside the date picker to open
 the previous or next adjacent 10-day window, bounded by the prepared period.
 Changing stations preserves overlapping dates and clears the previous replay.
 The aligned chart shows target

@@ -63,6 +63,13 @@ class TrainingBrowserTests(unittest.TestCase):
 
                         choose("training-target", "Mauthen")
                         expect(page.locator("#training-input-summary")).to_contain_text("Maria Luggau-Moos")
+                        expect(page.locator("#training-measurements input:checked")).to_have_count(3)
+                        temperature = page.locator("#training-measurements label").filter(
+                            has_text="air_temperature").locator("input")
+                        temperature.uncheck()
+                        expect(page.locator("#training-measurements input:checked")).to_have_count(2)
+                        expect(page.locator("#training-input-summary")).not_to_contain_text("air_temperature")
+                        temperature.check()
                         expect(page.locator("#training-start")).to_be_enabled()
                         page.locator("#model-frequency-toggle").click()
                         expect(page.locator("#training-start")).to_be_disabled()
@@ -87,6 +94,10 @@ class TrainingBrowserTests(unittest.TestCase):
                         expect(page.locator("#global-activity")).to_have_attribute("data-training", "false")
                         self.assertIsNotNone(saved_model(db, "gail", "212647"))
                         self.assertIsNone(saved_model(db, "isel", "212647"))
+                        temperature.uncheck()
+                        expect(page.locator("#training-result")).to_contain_text("No model for this selection")
+                        temperature.check()
+                        expect(page.locator("#training-result")).to_contain_text("lightgbm.txt")
                         self.assertEqual(errors, [])
                         browser.close()
                 finally:

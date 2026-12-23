@@ -5,7 +5,8 @@ from dash import Input, Output, State, dcc, html, no_update
 from flowmorrow.app.preparation import step_cards
 from flowmorrow.drainage import get_drainage
 from flowmorrow.forecasting.training import (
-    STEPS, TrainingManager, resolve_inputs, saved_model, target_options,
+    STEPS, TrainingManager, configuration_id, resolve_inputs, saved_model,
+    selectable_measurements, target_options,
 )
 
 
@@ -21,14 +22,19 @@ def layout():
         html.Div([
             html.Div("MODEL / DATA PIPELINE", className="prep-eyebrow"),
             html.H2("Train your discharge model"),
-            html.P("Choose one target gauge. Upstream gauges come from the drainage configuration; "
-                   "inputs come from the saved hourly preparation.", className="muted"),
+            html.P("Choose a target gauge and the prepared measurements to include. "
+                   "Each input selection has its own saved model.", className="muted"),
         ], className="prep-heading"),
         html.Section([
             section_heading(1, "Target station", "Select a prepared discharge gauge for this river."),
             html.Label("Water station", htmlFor="training-target"),
             dcc.Dropdown(id="training-target", options=[], value=None, clearable=False,
-                         placeholder="Choose a prepared water station"),
+                          placeholder="Choose a prepared water station"),
+            html.P("Target discharge is required. Choose additional prepared measurements:",
+                   className="muted"),
+            dcc.Checklist(id="training-measurements", options=[], value=[],
+                          className="training-measurements"),
+            dcc.Store(id="training-selection-scope"),
             html.Div(id="training-input-summary", className="prep-selection-summary"),
         ], className="panel prep-inputs"),
         html.Div([
@@ -49,7 +55,7 @@ def layout():
                 ], className="log-panel", open=False),
             ], className="panel prep-runner"),
             html.Section([
-                section_heading(3, "Saved model", "Local model for the selected target gauge."),
+                section_heading(3, "Saved model", "Local model for this target and input selection."),
                 html.Div(id="training-result", children=saved_view(None)),
                 html.P("Failed training keeps the previous saved model. Predictions using live weather "
                        "forecasts are not part of this first version.", className="muted"),
@@ -67,25 +73,26 @@ def training_steps(run=None):
         for sid, title, description in STEPS]})
 
 
-def input_preview(summary, river, target, frequency):
+def input_preview(summary, river, target, frequency, selected_series=None):
     if frequency != "hourly":
         return False, "Hourly training only in this version. Switch to Hourly to train a model."
     if not get_drainage(river):
         return False, "No drainage mapping is configured for this river yet."
     if not summary:
-        return False, "No saved hourly preparation. Prepare discharge, precipitation and temperature first."
+        return False, "No saved hourly preparation. Prepare the target discharge and any optional inputs first."
     if not target:
         return False, ""
     try:
-        inputs = resolve_inputs(summary, river, target)
+        inputs = resolve_inputs(summary, river, target, selected_series)
     except ValueError as exc:
         return False, str(exc)
     upstream = ", ".join(f"{row['station_name']} ({row['station_id']})"
-                         for row in inputs["upstream"]) or "None — configured headwater gauge"
+                         for row in inputs["upstream"]) or "None selected"
     return True, html.Div([
         html.P([html.Strong("Upstream gauges: "), upstream]),
         html.P([html.Strong("Weather inputs: "),
-                ", ".join(f"{row['station_name']} · {row['parameter']}" for row in inputs["weather"])]),
+                ", ".join(f"{row['station_name']} · {row['parameter']}" for row in inputs["weather"])
+                or "None selected"]),
         html.P(f"Prepared history: {summary['first_day']} → {summary['last_day']} · UTC",
                className="muted"),
         html.P("Each historical cutoff uses only earlier discharge. Observed future weather stands "
@@ -98,7 +105,7 @@ def saved_view(manifest):
     if not manifest:
         return html.Div([
             html.Div("No model yet", className="prep-empty-title"),
-            html.P("Choose a target and train its first model.", className="muted"),
+            html.P("No model for this selection yet. Choose inputs and train a model.", className="muted"),
         ], className="prep-empty")
     metrics = manifest["metrics"]
     return [
@@ -139,6 +146,26 @@ def register_callbacks(app, database):
     app.flowmorrow_training = manager
 
     @app.callback(
+        Output("training-measurements", "options"), Output("training-measurements", "value"),
+        Output("training-selection-scope", "data"),
+        Input("training-context", "data"), Input("training-target", "value"),
+        State("training-selection-scope", "data"), State("training-measurements", "value"),
+    )
+    def refresh_measurements(context, target, previous, selected):
+        if not context or context["frequency"] != "hourly" or not target:
+            return [], [], None
+        summary = context.get("summary")
+        scope = {"river": context["river"], "target": target,
+                 "preparation": (summary or {}).get("run_id")}
+        rows = selectable_measurements(summary, context["river"], target)
+        options = [{"label": f"{row['parameter']} · {row['station_name']} · {row['station_id']}",
+                    "value": row["series_id"]} for row in rows]
+        available = {row["value"] for row in options}
+        values = [value for value in (selected or []) if value in available] if scope == previous else [
+            row["value"] for row in options]
+        return options, values, scope
+
+    @app.callback(
         Output("training-context", "data"),
         Output("training-target", "options"), Output("training-target", "value"),
         Output("training-target", "disabled"),
@@ -165,9 +192,10 @@ def register_callbacks(app, database):
         Input("training-start", "n_clicks"),
         State("river-selector", "value"), State("model-frequency-toggle", "data-frequency"),
         State("training-target", "value"), State("training-context", "data"),
+        State("training-measurements", "value"), State("training-selection-scope", "data"),
         prevent_initial_call=True,
     )
-    def start_training(clicks, river, frequency, target, context):
+    def start_training(clicks, river, frequency, target, context, selected=None, scope=None):
         if not clicks:
             return no_update, no_update
         try:
@@ -175,10 +203,15 @@ def register_callbacks(app, database):
                 raise ValueError("The training scope changed. Select the target again.")
             if app.flowmorrow_preparation.busy:
                 raise ValueError("Wait for preparation to finish before training.")
-            eligible, preview = input_preview(context["summary"], river, target, frequency)
+            if selected is not None and (not context.get("summary") or scope != {
+                "river": river, "target": target, "preparation": context["summary"]["run_id"]
+            }):
+                raise ValueError("The measurement scope changed. Refresh the selection.")
+            eligible, preview = input_preview(context["summary"], river, target, frequency, selected)
             if not eligible:
                 raise ValueError(preview)
-            run_id = manager.start(river, target, context["summary"]["run_id"], frequency)
+            kwargs = {"selected_series": selected} if selected is not None else {}
+            run_id = manager.start(river, target, context["summary"]["run_id"], frequency, **kwargs)
             return {"river": river, "target": target, "run_id": run_id}, ""
         except ValueError as exc:
             return no_update, str(exc)
@@ -193,13 +226,19 @@ def register_callbacks(app, database):
         Input("river-selector", "value"), Input("model-frequency-toggle", "data-frequency"),
         Input("training-request", "data"), Input("training-poll", "n_intervals"),
         Input("preparation-poll", "n_intervals"),
+        Input("training-measurements", "value"),
     )
-    def render_training(context, target, river, frequency, _request, _tick, _prep_tick):
+    def render_training(context, target, river, frequency, _request, _tick, _prep_tick, selected=None):
         summary = (context.get("summary") if context and context["river"] == river
                    and context["frequency"] == frequency else None)
-        eligible, preview = input_preview(summary, river, target, frequency)
+        eligible, preview = input_preview(summary, river, target, frequency, selected)
+        config_id = (configuration_id(resolve_inputs(summary, river, target, selected))
+                     if eligible else None)
         snapshot = manager.snapshot(river, target if frequency == "hourly" else None)
         run = snapshot["run"]
+        if run and selected is not None and run.get("selected_series") is not None and (
+                set(run["selected_series"]) != set(selected)):
+            run = None
         status = (run["message"] if run else "Another model is training…" if snapshot["busy"]
                   else "Ready when you are")
         preparing = app.flowmorrow_preparation.busy
@@ -211,6 +250,6 @@ def register_callbacks(app, database):
             for event in run["events"]] if run else "No run started yet."
         return (
             not eligible or snapshot["busy"] or preparing, preview, training_steps(run),
-            status, saved_view(saved_model(database, river, target) if frequency == "hourly" else None),
+            status, saved_view(saved_model(database, river, target, config_id) if eligible else None),
             events, not snapshot["busy"], "true" if snapshot["busy"] else "false",
         )

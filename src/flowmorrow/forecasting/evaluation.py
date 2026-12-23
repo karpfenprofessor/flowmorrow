@@ -7,7 +7,7 @@ import pandas as pd
 
 from flowmorrow.drainage import get_drainage
 from flowmorrow.forecasting.training import (
-    build_rows, load_model, read_snapshot, saved_model,
+    build_rows, load_model, read_snapshot, saved_model, saved_models,
 )
 
 
@@ -31,8 +31,11 @@ def model_options(database, river):
 
 
 def checked_manifest(database, river, target, model_file):
-    manifest = saved_model(database, river, target)
+    manifest = next((row for row in saved_models(database, river, target)
+                     if row["model_file"] == model_file), None)
     if not manifest:
+        if saved_model(database, river, target):
+            raise ValueError("The saved model changed. Reopen Evaluation to refresh it.")
         raise ValueError("No saved model for this station. Train a model first.")
     if manifest["model_file"] != model_file:
         raise ValueError("The saved model changed. Reopen Evaluation to refresh it.")
@@ -46,7 +49,9 @@ def checked_manifest(database, river, target, model_file):
 def snapshot_window(database, river, target, manifest, start, end):
     try:
         summary, inputs, observations = read_snapshot(
-            database, river, target, manifest["preparation_run_id"], start=start, end=end)
+            database, river, target, manifest["preparation_run_id"], start=start, end=end,
+            selected_series=[row["series_id"] for row in
+                             [*manifest["inputs"]["upstream"], *manifest["inputs"]["weather"]]])
     except ValueError as exc:
         if "Preparation changed" in str(exc):
             raise ValueError("Preparation changed since this model was trained. "
@@ -127,7 +132,7 @@ def replay(database, river, target, model_file, cutoff):
     rows = build_rows(observations, inputs, settings, cutoff=cutoff)
     if len(rows["x"]) != settings["max_lead_hours"]:
         raise ValueError("No valid target discharge at this hour, or insufficient hourly history.")
-    model, loaded = load_model(database, river, target)
+    model, loaded = load_model(database, river, target, manifest["configuration_id"])
     if loaded["model_file"] != model_file:
         raise ValueError("The saved model changed. Reopen Evaluation to refresh it.")
     if (rows["feature_columns"] != manifest["feature_columns"]

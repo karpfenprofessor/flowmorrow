@@ -28,6 +28,8 @@ class EvaluationBrowserTests(unittest.TestCase):
             seed_snapshot(db, hours=2400)
             with patch("flowmorrow.forecasting.training.MODEL_PARAMETERS",
                        {"n_estimators": 3, "n_jobs": 1, "verbosity": -1}):
+                TrainingManager(db).start("gail", "212647", "fixture", background=False,
+                                          selected_series=[])
                 TrainingManager(db).start("gail", "212647", "fixture", background=False)
                 TrainingManager(db).start("gail", "212613", "fixture", background=False)
             sync = SyncManager(db)
@@ -80,6 +82,26 @@ class EvaluationBrowserTests(unittest.TestCase):
                             "60 hourly discharge predictions", timeout=15000)
                         self.assertEqual(graph.evaluate("g => g.data.length"), 6)
                         self.assertEqual(graph.evaluate("g => g.layout.xaxis.range"), zoom)
+                        # The model selector changes replay inputs without changing station.
+                        model_field = page.locator("#evaluation-model input")
+                        model_field.fill("Target discharge only")
+                        page.locator(".VirtualizedSelectOption").filter(
+                            has_text="Target discharge only").click()
+                        model_field.press("Tab")
+                        page.wait_for_function("""() => {
+                            const g = document.querySelector('#evaluation-chart .js-plotly-plot');
+                            return g.data.length === 1;
+                        }""")
+                        expect(page.locator("#evaluation-replay-status")).to_contain_text(
+                            "Click a discharge point")
+                        model_field.fill("air_temperature")
+                        page.locator(".VirtualizedSelectOption").filter(
+                            has_text="air_temperature").click()
+                        model_field.press("Tab")
+                        page.wait_for_function("""() => {
+                            const g = document.querySelector('#evaluation-chart .js-plotly-plot');
+                            return g.data.length === 4;
+                        }""")
                         # Changing targets must refresh even when the date range is unchanged.
                         field = page.locator("#evaluation-target input")
                         field.fill("Maria")

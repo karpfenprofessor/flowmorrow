@@ -14,7 +14,7 @@ from flowmorrow.app.training import input_preview
 from flowmorrow.drainage import upstream_gauges
 from flowmorrow.forecasting.training import (
     TrainingManager, build_rows, fit_model, load_model, model_directory,
-    publish_model, read_snapshot, resolve_inputs, saved_model, target_options,
+    publish_model, read_snapshot, resolve_inputs, saved_model, saved_models, target_options,
 )
 from flowmorrow.storage.database import Database
 from test_app import find
@@ -66,6 +66,67 @@ class TrainingTests(unittest.TestCase):
 
     def callback(self, app, output):
         return next(v["callback"].__wrapped__ for key, v in app.callback_map.items() if output in key)
+
+    def test_measurement_selections_save_and_replace_only_matching_configuration(self):
+        manager = TrainingManager(self.db)
+        with patch("flowmorrow.forecasting.training.MODEL_PARAMETERS",
+                   {"n_estimators": 3, "n_jobs": 1, "verbosity": -1}):
+            manager.start("gail", "212647", "fixture", background=False,
+                          selected_series=["upstream", "rain", "temp"])
+            full = saved_model(self.db, "gail", "212647")
+            manager.start("gail", "212647", "fixture", background=False,
+                          selected_series=["rain", "upstream"])
+            reduced = saved_model(self.db, "gail", "212647")
+            self.assertEqual(len(saved_models(self.db, "gail", "212647")), 2)
+            self.assertFalse(any("temperature" in name for name in reduced["feature_columns"]))
+            self.assertEqual([row["series_id"] for row in reduced["inputs"]["weather"]], ["rain"])
+            manager.start("gail", "212647", "fixture", background=False,
+                          selected_series=["upstream", "rain"])
+        models = saved_models(self.db, "gail", "212647")
+        self.assertEqual(len(models), 2)
+        replaced = saved_model(self.db, "gail", "212647", reduced["configuration_id"])
+        self.assertNotEqual(replaced["model_file"], reduced["model_file"])
+        self.assertFalse(Path(reduced["model_path"]).exists())
+        self.assertTrue(Path(full["model_path"]).exists())
+        with patch("flowmorrow.forecasting.training.os.replace", side_effect=OSError("disk failure")):
+            manager.start("gail", "212647", "fixture", background=False,
+                          selected_series=["rain", "upstream"])
+        self.assertEqual(saved_model(self.db, "gail", "212647", reduced["configuration_id"])["model_file"],
+                         replaced["model_file"])
+        with self.assertRaisesRegex(ValueError, "no longer available"):
+            resolve_inputs(self.summary, "gail", "212647", ["unknown"])
+        self.assertEqual(self.db.prepared_summary("gail", "hourly"), self.summary)
+
+    def test_legacy_model_is_discovered_and_retained_when_training_another_selection(self):
+        manager = TrainingManager(self.db)
+        with patch("flowmorrow.forecasting.training.MODEL_PARAMETERS",
+                   {"n_estimators": 3, "n_jobs": 1, "verbosity": -1}):
+            manager.start("gail", "212647", "fixture", background=False)
+            full = saved_model(self.db, "gail", "212647")
+            root = model_directory(self.db, "gail", "212647")
+            artifact = Path(full["model_path"])
+            artifact.rename(root / artifact.name)
+            (artifact.parent / "current.json").rename(root / "current.json")
+            legacy = saved_model(self.db, "gail", "212647")
+            load_model(self.db, "gail", "212647", legacy["configuration_id"])
+            manager.start("gail", "212647", "fixture", background=False, selected_series=[])
+        self.assertEqual(len(saved_models(self.db, "gail", "212647")), 2)
+        self.assertTrue(Path(legacy["model_path"]).exists())
+
+    def test_measurement_picker_defaults_preserves_and_resets_with_scope(self):
+        app = create_app(self.db)
+        picker = self.callback(app, "training-measurements.options")
+        context = {"river": "gail", "frequency": "hourly", "summary": self.summary}
+        options, values, scope = picker(context, "212647", None, [])
+        self.assertEqual(set(values), {"upstream", "rain", "temp"})
+        self.assertEqual(picker(context, "212647", scope, ["rain"])[1], ["rain"])
+        self.assertEqual(picker(context, "212613", scope, ["rain"])[1], ["temp", "rain"])
+        start = self.callback(app, "training-request.data")
+        with patch.object(app.flowmorrow_training, "start", return_value="run") as worker:
+            request, error = start(1, "gail", "hourly", "212647", context, [], scope)
+            self.assertEqual(error, "")
+            worker.assert_called_once_with("gail", "212647", "fixture", "hourly", selected_series=[])
+        self.assertEqual(start(1, "gail", "hourly", "212647", context, [], None)[0], no_update)
 
     def test_upstream_resolution_is_transitive_and_confluence_aware(self):
         self.assertEqual(upstream_gauges("gail", "212787"),
@@ -192,18 +253,19 @@ class TrainingTests(unittest.TestCase):
         predicted = booster.predict(rows["x"][:10])
         again, _ = load_model(self.db, "gail", "212647")
         np.testing.assert_array_equal(predicted, again.predict(rows["x"][:10]))
-        previous = (model_directory(self.db, "gail", "212647") / "current.json").read_bytes()
+        manifest_path = Path(manifest["model_path"]).parent / "current.json"
+        previous = manifest_path.read_bytes()
         with patch("flowmorrow.forecasting.training.os.replace", side_effect=OSError("disk failure")):
             with self.assertRaisesRegex(OSError, "disk failure"):
                 publish_model(self.db, "gail", "212647", type("Model", (), {"booster_": booster})(),
                               manifest, "failed")
-        self.assertEqual(previous, (model_directory(self.db, "gail", "212647") / "current.json").read_bytes())
+        self.assertEqual(previous, manifest_path.read_bytes())
         with patch("flowmorrow.forecasting.training.build_rows", side_effect=ValueError("broken features")):
             manager.start("gail", "212647", "fixture", background=False)
         self.assertEqual(manager.snapshot("gail", "212647")["run"]["status"], "failed")
         self.assertEqual(saved_model(self.db, "gail", "212647")["model_file"], manifest["model_file"])
         self.assertFalse(manager.busy)
-        old_path = model_directory(self.db, "gail", "212647") / manifest["model_file"]
+        old_path = Path(manifest["model_path"])
         unlink = Path.unlink
 
         def deny_old(path, *args, **kwargs):

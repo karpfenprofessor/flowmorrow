@@ -1,5 +1,6 @@
 """Offline saved-model replay, leakage, chart and callback regression coverage."""
 
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -40,6 +41,36 @@ class EvaluationTests(unittest.TestCase):
     def predict(self, cutoff="2024-01-04 05:00:00"):
         return replay(self.db, "gail", "212647", self.filename, cutoff)
 
+    def test_select_model_replays_exact_inputs_and_keeps_other_configuration(self):
+        manager = TrainingManager(self.db)
+        with patch("flowmorrow.forecasting.training.MODEL_PARAMETERS",
+                   {"n_estimators": 3, "n_jobs": 1, "verbosity": -1}):
+            manager.start("gail", "212647", "fixture", background=False, selected_series=[])
+        reduced = saved_model(self.db, "gail", "212647")
+        self.assertNotEqual(reduced["configuration_id"], self.manifest["configuration_id"])
+        self.assertEqual(reduced["inputs"]["weather"], [])
+        self.assertEqual(reduced["inputs"]["upstream"], [])
+        self.assertTrue(np.all(np.isfinite(self.predict()["predicted"])))
+        result = replay(self.db, "gail", "212647", reduced["model_file"], "2024-01-04 05:00:00")
+        self.assertEqual(len(result["predicted"]), 60)
+        app = create_app(self.db)
+        refresh = next(v["callback"].__wrapped__ for key, v in app.callback_map.items()
+                       if "evaluation-context.data" in key)
+        first = refresh("gail", "hourly", "model", "evaluation", None,
+                        0, 0, 0, 0, None, None, None)
+        self.assertEqual(len(first[7]), 2)
+        switched = refresh("gail", "hourly", "model", "evaluation", "212647",
+                           0, 0, 0, 0, first[4], first[5], first[3],
+                           self.manifest["configuration_id"])
+        self.assertEqual(switched[3]["model_file"], self.filename)
+        render = next(v["callback"].__wrapped__ for key, v in app.callback_map.items()
+                      if "evaluation-chart.figure" in key)
+        figure, _, _, cards = render(switched[3], first[4], first[5], None,
+                                    "gail", "hourly", "212647", None,
+                                    self.manifest["configuration_id"])
+        self.assertEqual(len(figure.data), 4)
+        self.assertTrue(cards)
+
     def test_feature_parity_at_sampled_cutoff_and_any_hour_support(self):
         _, inputs, observations = read_snapshot(self.db, "gail", "212647", "fixture")
         sampled = build_rows(observations, inputs)
@@ -69,7 +100,7 @@ class EvaluationTests(unittest.TestCase):
 
     def test_replay_is_read_only(self):
         before = self.db.query("SELECT * FROM prepared_observations ORDER BY series_id, observed_at")
-        path = self.db.directory / "models/gail/hourly/212647/current.json"
+        path = Path(self.manifest["model_path"]).parent / "current.json"
         manifest_bytes = path.read_bytes()
         self.predict()
         self.assertEqual(before, self.db.query(
@@ -206,10 +237,12 @@ class EvaluationTests(unittest.TestCase):
             return next(v["callback"].__wrapped__ for key, v in app.callback_map.items() if output in key)
 
         refresh = callback("evaluation-context.data")
-        options, selected, disabled, context, start, end, status = refresh(
+        options, selected, disabled, context, start, end, status, models, model_id, model_disabled = refresh(
             "gail", "hourly", "model", "evaluation", None, 0, 0, 0, 0, None, None, None)
         self.assertEqual(selected, "212647")
         self.assertFalse(disabled)
+        self.assertFalse(model_disabled)
+        self.assertEqual(models[0]["value"], model_id)
         self.assertIn("fixture", status)
         render = callback("evaluation-chart.figure")
         with patch("flowmorrow.app.evaluation.ctx", SimpleNamespace(triggered_id=None)):
@@ -232,7 +265,7 @@ class EvaluationTests(unittest.TestCase):
                         0, 0, start, end, context)
         self.assertTrue(daily[2])
         self.assertIsNone(daily[3])
-        self.assertIn("Switch to Hourly", daily[-1])
+        self.assertIn("Switch to Hourly", daily[6])
         unchanged = refresh("gail", "hourly", "model", "evaluation", selected, 0, 0,
                             0, 0, start, end, context)
         self.assertIs(unchanged[3], no_update)
