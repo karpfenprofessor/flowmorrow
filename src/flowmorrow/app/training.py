@@ -40,14 +40,13 @@ def layout():
                     html.Span(id="training-run-status", className="prep-run-status"),
                 ], className="prep-run-actions"),
                 html.Div(id="training-start-error", role="alert", className="prep-error"),
-                html.Progress(id="training-progress", value=0, max=len(STEPS),
-                              **{"aria-label": "Training progress"}),
                 html.Ol(id="training-steps", children=training_steps(), className="prep-steps",
                         **{"aria-live": "polite"}),
                 html.Details([
                     html.Summary("Run activity"),
-                    html.Div(id="training-events", children="No run started yet."),
-                ], className="prep-events"),
+                    html.Div(id="training-events", children="No run started yet.",
+                             className="log-output"),
+                ], className="log-panel", open=False),
             ], className="panel prep-runner"),
             html.Section([
                 section_heading(3, "Saved model", "Local model for the selected target gauge."),
@@ -130,8 +129,8 @@ def saved_view(manifest):
                 html.Tbody([html.Tr([html.Td(lead), html.Td(f"{row['mae']:.3f}"),
                                     html.Td(f"{row['persistence_mae']:.3f}")])
                             for lead, row in metrics["by_lead"].items()]),
-            ]), className="prep-result-table"),
-        ], className="prep-events"),
+            ]), className="log-output prep-result-table"),
+        ], className="log-panel", open=False),
     ]
 
 
@@ -186,7 +185,7 @@ def register_callbacks(app, database):
 
     @app.callback(
         Output("training-start", "disabled"), Output("training-input-summary", "children"),
-        Output("training-steps", "children"), Output("training-progress", "value"),
+        Output("training-steps", "children"),
         Output("training-run-status", "children"), Output("training-result", "children"),
         Output("training-events", "children"), Output("training-poll", "disabled"),
         Output("global-activity", "data-training"),
@@ -212,7 +211,6 @@ def register_callbacks(app, database):
             for event in run["events"]] if run else "No run started yet."
         return (
             not eligible or snapshot["busy"] or preparing, preview, training_steps(run),
-            sum(step["status"] == "completed" for step in run["steps"]) if run else 0,
             status, saved_view(saved_model(database, river, target) if frequency == "hourly" else None),
             events, not snapshot["busy"], "true" if snapshot["busy"] else "false",
         )

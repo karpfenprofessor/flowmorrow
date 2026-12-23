@@ -117,6 +117,8 @@ button.model-frequency-toggle {
     padding: 16px; margin: 0 0 18px;
 }
 .prep-selection-summary strong { font-size: 13px; }
+#training-input-summary { margin-bottom: 0; }
+#training-input-summary > :last-child { margin-bottom: 0; }
 .prep-date-range { font-size: 18px; font-weight: 650; letter-spacing: -.3px; margin: 10px 0; }
 .prep-run-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
 button.prep-start { font-weight: 650; padding: 12px 20px; transition: background .15s; }
