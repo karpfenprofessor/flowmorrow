@@ -126,6 +126,10 @@ class Database:
             );
         """)
         self._migrate_preparation()
+        self.connection.execute("""
+            ALTER TABLE prepared_observations ADD COLUMN IF NOT EXISTS fill_method VARCHAR;
+            ALTER TABLE prepared_observations ADD COLUMN IF NOT EXISTS donor_station_ids VARCHAR[];
+        """)
         self._identify_lamah_imports()
         self.connection.execute("ALTER TABLE discovery_runs ADD COLUMN IF NOT EXISTS catalog_version INTEGER DEFAULT 1")
         self._migrate_rivers()
@@ -601,19 +605,32 @@ class Database:
                 CREATE TEMP TABLE preparation_stage AS
                 SELECT s.id AS series_id, d.stamp AS observed_at,
                     CASE WHEN isfinite(o.value) THEN o.value ELSE NULL END AS value,
-                    o.quality_flag, {originals}
+                    o.quality_flag, {originals},
+                    NULL::VARCHAR AS fill_method, NULL::VARCHAR[] AS donor_station_ids
                 FROM {source_table} s
                 CROSS JOIN generate_series(?::TIMESTAMP, ?::TIMESTAMP, INTERVAL '1 {interval}') AS d(stamp)
                 LEFT JOIN {observations} o ON o.series_id=s.id AND o.{stamp}=d.stamp
                 WHERE s.id IN ({placeholders})
             """, [start, end, *ids])
+            report("trim", "completed", f"{steps * len(ids):,} aligned rows.")
+            report("fill", "running", "Filling hourly weather gaps…" if frequency == "hourly"
+                   else "Daily gaps are preserved; no filling is applied.")
+            if frequency == "hourly":
+                self._fill_hourly_preparation(con)
             counts = {sid: (valid, missing) for sid, valid, missing in con.execute("""
                 SELECT series_id, count(value), count(*) - count(value)
                 FROM preparation_stage GROUP BY series_id
             """).fetchall()}
             missing = sum(count[1] for count in counts.values())
-            report("trim", "completed",
-                   f"{steps * len(ids):,} aligned rows · {missing:,} missing values kept as null.")
+            fill_counts = dict(con.execute("""
+                SELECT fill_method, count(*) FROM preparation_stage
+                WHERE fill_method IS NOT NULL GROUP BY fill_method
+            """).fetchall())
+            report("fill", "completed",
+                   f"{fill_counts.get('station_copy', 0) + fill_counts.get('station_mean', 0):,} "
+                   f"donor fills · {fill_counts.get('linear_interpolation', 0):,} temperature "
+                   f"interpolations · {fill_counts.get('zero_fallback', 0):,} precipitation zeros · "
+                   f"{missing:,} missing values kept as null.")
             report("save", "running", "Saving the new river snapshot in one transaction…")
             for table in ("prepared_observations", "prepared_measurements", "prepared_datasets"):
                 con.execute(f"DELETE FROM {table} WHERE river_id=? AND frequency=?", [river, frequency])
@@ -629,13 +646,87 @@ class Database:
                       row["unit"], row["kind"], row["first_day"],
                       row["last_day"], valid, gaps, basis])
             con.execute("""
-                INSERT INTO prepared_observations
+                INSERT INTO prepared_observations (
+                    river_id, frequency, series_id, observed_at, value, quality_flag,
+                    source_value, original_value, ckhs, qceq, qcol, fill_method, donor_station_ids)
                 SELECT ?, ?, * FROM preparation_stage
             """, [river, frequency])
             con.execute("DROP TABLE preparation_stage")
             summary = self.prepared_summary(river, frequency)
         report("save", "completed", "Saved successfully. Original measurements are unchanged.")
         return summary
+
+    def _fill_hourly_preparation(self, con):
+        """Fill staged weather from original donors, then temperature bounds or rain zeros."""
+        # Capture bounded temperature runs before donor fills so neither donor-filled
+        # endpoints nor a short residual of a longer outage enable interpolation.
+        con.execute("""
+            CREATE TEMP TABLE preparation_interpolation AS
+            WITH bounds AS (
+                SELECT p.series_id, p.observed_at, p.value,
+                    max(CASE WHEN p.value IS NOT NULL THEN p.observed_at END)
+                        OVER preceding AS before_at,
+                    min(CASE WHEN p.value IS NOT NULL THEN p.observed_at END)
+                        OVER following AS after_at,
+                    last_value(p.value IGNORE NULLS) OVER preceding AS before_value,
+                    first_value(p.value IGNORE NULLS) OVER following AS after_value
+                FROM preparation_stage p
+                JOIN hourly_series s ON s.id=p.series_id
+                JOIN stations t ON t.id=s.station_id
+                WHERE t.kind='weather' AND s.parameter='air_temperature'
+                WINDOW preceding AS (PARTITION BY p.series_id ORDER BY p.observed_at
+                           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW),
+                       following AS (PARTITION BY p.series_id ORDER BY p.observed_at
+                           ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+            )
+            SELECT series_id, observed_at,
+                before_value + (after_value - before_value)
+                    * date_diff('hour', before_at, observed_at)
+                    / date_diff('hour', before_at, after_at) AS value
+            FROM bounds WHERE value IS NULL
+                AND date_diff('hour', before_at, after_at) BETWEEN 2 AND 13;
+
+            CREATE TEMP TABLE preparation_donors AS
+            WITH readings AS (
+                SELECT s.station_id, s.parameter, s.unit, p.observed_at, avg(p.value) AS value
+                FROM preparation_stage p
+                JOIN hourly_series s ON s.id=p.series_id
+                JOIN stations t ON t.id=s.station_id
+                WHERE t.kind='weather' AND p.value IS NOT NULL
+                GROUP BY s.station_id, s.parameter, s.unit, p.observed_at
+            )
+            SELECT p.series_id, p.observed_at, avg(d.value) AS value,
+                list(d.station_id ORDER BY d.station_id) AS donor_station_ids
+            FROM preparation_stage p
+            JOIN hourly_series s ON s.id=p.series_id
+            JOIN stations t ON t.id=s.station_id
+            JOIN readings d ON d.observed_at=p.observed_at
+                AND d.parameter=s.parameter AND d.unit=s.unit AND d.station_id<>s.station_id
+            WHERE t.kind='weather' AND p.value IS NULL
+            GROUP BY p.series_id, p.observed_at;
+
+            UPDATE preparation_stage AS p
+            SET value=d.value,
+                fill_method=CASE WHEN len(d.donor_station_ids)=1
+                    THEN 'station_copy' ELSE 'station_mean' END,
+                donor_station_ids=d.donor_station_ids
+            FROM preparation_donors d
+            WHERE p.series_id=d.series_id AND p.observed_at=d.observed_at;
+
+            UPDATE preparation_stage AS p
+            SET value=i.value, fill_method='linear_interpolation'
+            FROM preparation_interpolation i
+            WHERE p.series_id=i.series_id AND p.observed_at=i.observed_at AND p.value IS NULL;
+
+            UPDATE preparation_stage AS p
+            SET value=0, fill_method='zero_fallback'
+            FROM hourly_series s JOIN stations t ON t.id=s.station_id
+            WHERE p.series_id=s.id AND t.kind='weather'
+                AND s.parameter='precipitation' AND p.value IS NULL;
+
+            DROP TABLE preparation_donors;
+            DROP TABLE preparation_interpolation;
+        """)
 
     def start_run(self, river="gail"):
         get_river(river)

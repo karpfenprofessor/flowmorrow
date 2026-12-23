@@ -102,7 +102,7 @@ def layout():
                 html.Div([
                     html.Span("2", className="prep-section-number"),
                     html.Div([html.H3("Preparation"),
-                              html.P("One shared calendar. No filling or interpolation.",
+                              html.P("One shared calendar. Hourly weather gaps are filled where possible.",
                                      className="muted")]),
                 ], className="prep-section-heading"),
                 html.Div(id="preparation-selection-summary", className="prep-selection-summary"),
@@ -112,7 +112,7 @@ def layout():
                     html.Span(id="preparation-run-status", className="prep-run-status"),
                 ], className="prep-run-actions"),
                 html.Div(id="preparation-start-error", role="alert", className="prep-error"),
-                html.Progress(id="preparation-progress", value=0, max=3,
+                html.Progress(id="preparation-progress", value=0, max=len(STEPS),
                               **{"aria-label": "Preparation progress"}),
                 html.Ol(id="preparation-steps", children=step_cards(),
                         className="prep-steps", **{"aria-live": "polite"}),
@@ -165,7 +165,9 @@ def layout():
             html.P(id="preparation-chart-coverage", className="muted"),
             dcc.Graph(id="preparation-chart", figure=prepared_chart([], [], [], None, None)),
             html.P("Only saved prepared values are plotted; source downloads and input selections "
-                   "do not change this snapshot. Missing values remain gaps, without interpolation. "
+                   "do not change this snapshot. Hourly weather uses donor stations and short-gap "
+                   "temperature interpolation, then zero for remaining precipitation gaps. "
+                   "Other missing values stay as gaps. "
                    "All prepared measurements for selected stations are shown. Each axis uses "
                    "one shared scale; measurements with different units share that scale.",
                    className="muted"),
@@ -233,7 +235,9 @@ def selection_preview(rows, selected, context, river, frequency="daily"):
         return ids, html.Div([
             html.Strong(f"{len(ids)} measurements selected"),
             html.Div(f"{start} → {end}", className="prep-date-range"),
-            html.Span(f"{step_count(start, end, frequency):,} shared calendar {unit} · missing values stay null",
+            html.Span(f"{step_count(start, end, frequency):,} shared calendar {unit} · "
+                      + ("hourly weather gaps filled where possible"
+                         if frequency == "hourly" else "missing values stay null"),
                       className="muted"),
         ])
     except ValueError as exc:

@@ -191,7 +191,8 @@ class PreparationTests(unittest.TestCase):
             "SELECT * FROM observations WHERE series_id='level' ORDER BY day"))
         self.assertEqual([(event[0], event[1]) for event in events], [
             ("validate", "running"), ("validate", "completed"),
-            ("trim", "running"), ("trim", "completed"), ("save", "running"), ("save", "completed"),
+            ("trim", "running"), ("trim", "completed"), ("fill", "running"), ("fill", "completed"),
+            ("save", "running"), ("save", "completed"),
         ])
 
     def test_single_shared_day_and_leap_day_are_retained(self):
@@ -393,7 +394,7 @@ class PreparationTests(unittest.TestCase):
                 self.assertTrue(entered.wait(5))
                 snapshot = manager.snapshot("gail")
                 self.assertEqual([s["status"] for s in snapshot["run"]["steps"]],
-                                 ["completed", "running", "pending"])
+                                 ["completed", "running", "pending", "pending"])
                 self.assertTrue(snapshot["busy"])
                 self.assertIsNone(manager.snapshot("isel")["run"])
                 with self.assertRaisesRegex(ValueError, "already running"):

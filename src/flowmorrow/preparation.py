@@ -10,7 +10,8 @@ from flowmorrow.rivers import RIVERS, get_river
 
 STEPS = (
     ("validate", "Validate inputs", "Check measurements and their common time range."),
-    ("trim", "Trim & align", "Build one shared calendar, preserving gaps as missing values."),
+    ("trim", "Trim & align", "Build one shared calendar, making gaps explicit."),
+    ("fill", "Fill gaps", "Fill hourly weather gaps with donors, temperature interpolation and precipitation zeros."),
     ("save", "Save preparation", "Replace this river and frequency’s dataset only after success."),
 )
 

@@ -159,8 +159,24 @@ uncheck hidden inputs; switching rivers or frequency clears the input selection.
 The table, coverage preview, progress, saved result and chart follow the toggle.
 
 **Start preparation** aligns inputs from the latest first valid date through the
-earliest last valid date or hour, inclusive. Inputs must overlap. Absent days/hours and
-non-finite values stay missing; there is no interpolation. A successful run
+earliest last valid date or hour, inclusive. Inputs must overlap. Daily gaps and
+hourly discharge gaps remain missing.
+
+Hourly weather gaps (including non-finite readings) first use the same
+measurement and unit at the same hour from other
+selected weather stations: copy one available station, or take an equal-weight
+average across available stations. Only original, finite readings are donors;
+filled values never propagate. If no donor is available, temperature gaps of
+up to **12 consecutive hours** are linearly interpolated between original
+observed endpoints. Finally, any remaining missing hourly precipitation is set
+to **0**, marked `zero_fallback` (an assumption, not an observed dry hour).
+Longer and unbounded temperature gaps remain missing; rainfall is never linearly
+interpolated. Prepared rows retain `fill_method` and `donor_station_ids`
+alongside the original source values and quality fields. Progress shows
+**Validate inputs → Trim & align → Fill gaps → Save preparation**, with donor,
+temperature interpolation, precipitation-zero and remaining-missing counts.
+
+A successful run
 replaces only this river and frequency's saved dataset: daily and hourly snapshots
 coexist. A failed run leaves the previous
 dataset intact. Source measurements are unchanged; original values and available

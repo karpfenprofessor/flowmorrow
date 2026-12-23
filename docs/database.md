@@ -200,7 +200,7 @@ erDiagram
 
 ## Prepared data and forecasts
 
-Per-river and frequency published snapshots, with timestamped values, and per-river forecasts. Snapshot station and series columns are retained copies, not links to the live catalogue.
+Per-river and frequency published snapshots, with timestamped values, and per-river forecasts. Snapshot station and series columns are retained copies, not links to the live catalogue. Hourly weather fills record their method and donor station IDs while preserving original values and quality fields.
 
 ```mermaid
 erDiagram
@@ -244,6 +244,8 @@ erDiagram
         VARCHAR ckhs
         VARCHAR qceq
         VARCHAR qcol
+        VARCHAR fill_method
+        VARCHAR[] donor_station_ids
     }
     weather_forecast_runs {
         VARCHAR river_id PK

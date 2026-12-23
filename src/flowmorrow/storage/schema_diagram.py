@@ -53,7 +53,8 @@ SECTIONS = (
     Section(
         "Prepared data and forecasts",
         "Per-river and frequency published snapshots, with timestamped values, and per-river forecasts. Snapshot station and "
-        "series columns are retained copies, not links to the live catalogue.",
+        "series columns are retained copies, not links to the live catalogue. Hourly weather fills "
+        "record their method and donor station IDs while preserving original values and quality fields.",
         ("prepared_datasets", "prepared_measurements", "prepared_observations",
          "weather_forecast_runs", "weather_forecast_hours", "rivers"),
     ),
