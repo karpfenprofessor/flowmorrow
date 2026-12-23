@@ -10,6 +10,15 @@ import pandas as pd
 from flowmorrow.rivers import get_river
 
 
+def lamah_metadata(row):
+    """The extracted manifest's LamaH gauge ID identifies the original UTC dataset."""
+    gauge = row.get("lamah_id") or ""
+    if row.get("status") == "extracted" and gauge.isdecimal() and int(gauge) > 0:
+        return {"dataset": "LamaH-CE", "lamah_id": gauge,
+                "time_reference": "https://doi.org/10.5194/essd-13-4529-2021, section 4.1"}
+    return None
+
+
 def parse_hourly(path):
     """Keep source wall-clock times and quality fields without guessing a timezone."""
     raw = pd.read_csv(path, sep=";", dtype=str, keep_default_na=False,
@@ -91,7 +100,7 @@ class HourlyImporter:
                 if source.resolve().parent != directory.resolve():
                     raise ValueError("Source file must be inside the extracted directory")
                 values = parse_hourly(source)
-                self.database.import_hourly_values(sid, values, source)
+                self.database.import_hourly_values(sid, values, source, metadata=lamah_metadata(row))
                 imported += 1
                 logs.append(f"{sid}: imported {len(values):,} hourly readings.")
             except Exception as exc:

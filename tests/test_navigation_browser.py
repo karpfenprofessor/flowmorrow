@@ -40,7 +40,7 @@ class NavigationBrowserTests(unittest.TestCase):
                         page.on("pageerror", lambda error: errors.append(str(error)))
                         page.goto(f"http://127.0.0.1:{server.server_port}")
                         toggle = page.get_by_role(
-                            "switch", name="Hourly default for Historical Measurements")
+                            "switch", name="Hourly frequency for model preparation and Historical Measurements")
                         model = page.locator("#main-tabs .tab").filter(has_text="Model")
                         historical = page.locator("#main-tabs .tab").filter(
                             has_text="Historical Measurements")

@@ -8,7 +8,7 @@ repeat between sections so each diagram can be read on its own.
 
 ## Rivers and measurements
 
-Catalogue, river membership, station selections and source measurements. Hourly weather readings and chunk provenance are stored only in DuckDB; weather times are UTC, while discharge imports retain unspecified wall-clock times.
+Catalogue, river membership, station selections and source measurements. Hourly weather readings and chunk provenance are stored only in DuckDB; weather times are UTC, as are verified LamaH-CE discharge imports. Other discharge times remain unspecified wall-clock.
 
 ```mermaid
 erDiagram
@@ -200,42 +200,50 @@ erDiagram
 
 ## Prepared data and forecasts
 
-Per-river published snapshots and forecast rows. Snapshot station and series columns are retained copies, not links to the live catalogue.
+Per-river and frequency published snapshots, with timestamped values, and per-river forecasts. Snapshot station and series columns are retained copies, not links to the live catalogue.
 
 ```mermaid
 erDiagram
     prepared_datasets {
         VARCHAR river_id PK
+        VARCHAR frequency PK
         VARCHAR run_id
         VARCHAR created_at
-        DATE first_day
-        DATE last_day
+        TIMESTAMP first_at
+        TIMESTAMP last_at
         INTEGER measurement_count
-        INTEGER day_count
+        BIGINT step_count
         BIGINT row_count
         BIGINT missing_count
+        VARCHAR time_basis
     }
     prepared_measurements {
         VARCHAR river_id PK
+        VARCHAR frequency PK
         VARCHAR series_id PK
         VARCHAR station_id
         VARCHAR station_name
         VARCHAR parameter
         VARCHAR unit
-        VARCHAR frequency
         VARCHAR kind
-        DATE source_first_day
-        DATE source_last_day
+        TIMESTAMP source_first_at
+        TIMESTAMP source_last_at
         BIGINT valid_count
         BIGINT missing_count
+        VARCHAR time_basis
     }
     prepared_observations {
         VARCHAR river_id PK
+        VARCHAR frequency PK
         VARCHAR series_id PK
-        DATE day PK
+        TIMESTAMP observed_at PK
         DOUBLE value
         VARCHAR quality_flag
         DOUBLE source_value
+        VARCHAR original_value
+        VARCHAR ckhs
+        VARCHAR qceq
+        VARCHAR qcol
     }
     weather_forecast_runs {
         VARCHAR river_id PK
@@ -259,7 +267,7 @@ erDiagram
     }
     rivers ||--o{ prepared_datasets : "river_id"
     rivers ||--o{ weather_forecast_runs : "river_id"
-    prepared_datasets ||--o{ prepared_measurements : "river_id"
-    prepared_measurements ||--o{ prepared_observations : "river_id, series_id"
+    prepared_datasets ||--o{ prepared_measurements : "river_id, frequency"
+    prepared_measurements ||--o{ prepared_observations : "river_id, frequency, series_id"
     weather_forecast_runs ||--o{ weather_forecast_hours : "river_id"
 ```

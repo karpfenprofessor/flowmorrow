@@ -1,7 +1,7 @@
 """Offline preparation validation, atomic storage, worker and UI callback tests."""
 
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
@@ -176,13 +176,13 @@ class PreparationTests(unittest.TestCase):
         summary = self.db.prepare_measurements(
             [self.daily["id"], "level"], report=lambda *args: events.append(args))
         self.assertEqual((summary["first_day"], summary["last_day"]), ("2024-01-02", "2024-01-04"))
-        self.assertEqual((summary["measurement_count"], summary["day_count"], summary["row_count"],
+        self.assertEqual((summary["measurement_count"], summary["step_count"], summary["row_count"],
                           summary["missing_count"]), (2, 3, 6, 2))
         rows = self.db.query("""
-            SELECT * FROM prepared_observations WHERE series_id=? ORDER BY day
+            SELECT * FROM prepared_observations WHERE series_id=? ORDER BY observed_at
         """, [self.daily["id"]])
-        self.assertEqual([row["day"] for row in rows],
-                         [date(2024, 1, 2), date(2024, 1, 3), date(2024, 1, 4)])
+        self.assertEqual([row["observed_at"] for row in rows],
+                          [datetime(2024, 1, 2), datetime(2024, 1, 3), datetime(2024, 1, 4)])
         self.assertEqual([row["value"] for row in rows], [None, None, 5])
         self.assertEqual(rows[0]["quality_flag"], "20")
         self.assertIsNone(rows[1]["quality_flag"])
@@ -199,10 +199,10 @@ class PreparationTests(unittest.TestCase):
         self.insert(self.daily["id"], "2024-02-28", 0)
         self.insert(self.daily["id"], "2024-03-01", 1)
         summary = self.db.prepare_measurements([self.daily["id"]])
-        self.assertEqual((summary["day_count"], summary["missing_count"]), (3, 1))
+        self.assertEqual((summary["step_count"], summary["missing_count"]), (3, 1))
         self.insert("level", "2024-03-01", 5)
         summary = self.db.prepare_measurements([self.daily["id"], "level"])
-        self.assertEqual((summary["day_count"], summary["row_count"]), (1, 2))
+        self.assertEqual((summary["step_count"], summary["row_count"]), (1, 2))
 
     def test_rerun_replaces_only_current_river_and_does_not_duplicate_rows(self):
         self.db.apply_selection(["1"], "isel")
@@ -218,7 +218,7 @@ class PreparationTests(unittest.TestCase):
 
     def test_failed_publication_rolls_back_deletions_and_inserts(self):
         previous = self.db.prepare_measurements([self.daily["id"]])
-        old_rows = self.db.query("SELECT * FROM prepared_observations ORDER BY day")
+        old_rows = self.db.query("SELECT * FROM prepared_observations ORDER BY observed_at")
         transaction = self.db.transaction
 
         class FailPublication:
@@ -239,7 +239,7 @@ class PreparationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Simulated disk"):
                 self.db.prepare_measurements(["level"])
         self.assertEqual(self.db.prepared_summary(), previous)
-        self.assertEqual(self.db.query("SELECT * FROM prepared_observations ORDER BY day"), old_rows)
+        self.assertEqual(self.db.query("SELECT * FROM prepared_observations ORDER BY observed_at"), old_rows)
         # A failed run leaves neither a staging table nor an unusable transaction.
         self.db.prepare_measurements(["level"])
 
@@ -262,7 +262,7 @@ class PreparationTests(unittest.TestCase):
         rows = self.db.prepared_chart_series([self.daily["id"]], "2024-01-02", "2024-01-04")
         self.assertEqual([row["value"] for row in rows], [None, None, 5])
         self.assertEqual([row["day"] for row in rows],
-                         [date(2024, 1, day) for day in (2, 3, 4)])
+                          [datetime(2024, 1, day) for day in (2, 3, 4)])
         self.assertTrue(all(row["series_id"] == self.daily["id"] for row in rows))
         self.assertEqual(self.db.prepared_chart_series(
             [self.daily["id"]], "2024-01-01", "2024-01-04", "isel"), [])
@@ -378,14 +378,14 @@ class PreparationTests(unittest.TestCase):
         entered, release = Event(), Event()
         original = self.db.prepare_measurements
 
-        def gated_prepare(ids, river, run_id, report):
+        def gated_prepare(ids, river, run_id, report, frequency="daily"):
             def observe(step, status, message):
                 report(step, status, message)
                 if step == "trim" and status == "running":
                     entered.set()
                     if not release.wait(10):
                         raise RuntimeError("Test gate timed out")
-            return original(ids, river, run_id, observe)
+            return original(ids, river, run_id, observe, frequency)
 
         with patch.object(self.db, "prepare_measurements", gated_prepare):
             try:
@@ -455,7 +455,7 @@ class PreparationTests(unittest.TestCase):
         with patch.object(app.flowmorrow_preparation, "start", return_value="run-id") as start:
             request, error = callback(1, "gail", filter_measurements(rows, ["water_level"], []),
                                       ["gail:level"], context)
-        start.assert_called_once_with([self.daily["id"], "level"], "gail")
+        start.assert_called_once_with([self.daily["id"], "level"], "gail", frequency="daily")
         self.assertEqual(request["run_id"], "run-id")
         self.assertEqual(error, "")
 

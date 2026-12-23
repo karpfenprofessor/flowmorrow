@@ -1,6 +1,7 @@
 """Serialized, short DuckDB transactions shared by UI readers and sync worker."""
 
 from contextlib import contextmanager
+import csv
 from datetime import date, datetime, timezone, timedelta
 import json
 import hashlib
@@ -14,7 +15,7 @@ import duckdb
 import pandas as pd
 
 from flowmorrow.rivers import RIVERS, get_river
-from flowmorrow.preparation import common_range
+from flowmorrow.preparation import check_frequency, common_range, step_count
 
 
 def now():
@@ -124,6 +125,8 @@ class Database:
                 PRIMARY KEY (river_id, series_id, day)
             );
         """)
+        self._migrate_preparation()
+        self._identify_lamah_imports()
         self.connection.execute("ALTER TABLE discovery_runs ADD COLUMN IF NOT EXISTS catalog_version INTEGER DEFAULT 1")
         self._migrate_rivers()
         # Keep each download's date range, rather than borrowing current stored coverage.
@@ -146,6 +149,78 @@ class Database:
             WHERE status='running'
         """, [now()])
         self._remove_hourly_weather_archives()
+
+    def _migrate_preparation(self):
+        """Upgrade date-only snapshots atomically; legacy snapshots are daily."""
+        columns = {row[1] for row in self.connection.execute(
+            "PRAGMA table_info('prepared_datasets')").fetchall()}
+        if "frequency" in columns:
+            return
+        with self.transaction() as con:
+            for table in ("prepared_datasets", "prepared_measurements", "prepared_observations"):
+                con.execute(f"ALTER TABLE {table} RENAME TO {table}_legacy")
+            con.execute("""
+                CREATE TABLE prepared_datasets (
+                    river_id VARCHAR, frequency VARCHAR, run_id VARCHAR, created_at VARCHAR,
+                    first_at TIMESTAMP, last_at TIMESTAMP, measurement_count INTEGER,
+                    step_count BIGINT, row_count BIGINT, missing_count BIGINT, time_basis VARCHAR,
+                    PRIMARY KEY (river_id, frequency)
+                );
+                CREATE TABLE prepared_measurements (
+                    river_id VARCHAR, frequency VARCHAR, series_id VARCHAR,
+                    station_id VARCHAR, station_name VARCHAR, parameter VARCHAR, unit VARCHAR,
+                    kind VARCHAR, source_first_at TIMESTAMP, source_last_at TIMESTAMP,
+                    valid_count BIGINT, missing_count BIGINT, time_basis VARCHAR,
+                    PRIMARY KEY (river_id, frequency, series_id)
+                );
+                CREATE TABLE prepared_observations (
+                    river_id VARCHAR, frequency VARCHAR, series_id VARCHAR,
+                    observed_at TIMESTAMP, value DOUBLE, quality_flag VARCHAR,
+                    source_value DOUBLE, original_value VARCHAR, ckhs VARCHAR, qceq VARCHAR, qcol VARCHAR,
+                    PRIMARY KEY (river_id, frequency, series_id, observed_at)
+                );
+                INSERT INTO prepared_datasets
+                    SELECT river_id, 'daily', run_id, created_at, first_day, last_day,
+                        measurement_count, day_count, row_count, missing_count, 'calendar date'
+                    FROM prepared_datasets_legacy;
+                INSERT INTO prepared_measurements
+                    SELECT river_id, 'daily', series_id, station_id, station_name,
+                        parameter, unit, kind, source_first_day, source_last_day,
+                        valid_count, missing_count, 'calendar date'
+                    FROM prepared_measurements_legacy;
+                INSERT INTO prepared_observations
+                    SELECT river_id, 'daily', series_id, day, value, quality_flag, source_value,
+                        NULL, NULL, NULL, NULL FROM prepared_observations_legacy;
+                DROP TABLE prepared_observations_legacy;
+                DROP TABLE prepared_measurements_legacy;
+                DROP TABLE prepared_datasets_legacy;
+            """)
+
+    def _identify_lamah_imports(self):
+        """Label only imports verified against the retained LamaH manifest and source path."""
+        from flowmorrow.hourly import lamah_metadata
+        directory = self.directory / "hourly" / "extracted"
+        manifest = directory / "station-manifest.csv"
+        if not manifest.is_file():
+            return
+        try:
+            with manifest.open(encoding="utf-8-sig", newline="") as stream:
+                entries = list(csv.DictReader(stream))
+            with self.transaction() as con:
+                for row in entries:
+                    metadata = lamah_metadata(row)
+                    sid = row.get("ehyd_station_id")
+                    if not metadata or row.get("filename") != f"{sid}-discharge-hourly.csv":
+                        continue
+                    series = con.execute(
+                        "SELECT source_path, time_basis FROM hourly_series WHERE id=?",
+                        [f"{sid}:discharge:hourly"]).fetchone()
+                    if (series and series[0] and series[1] == "unspecified wall-clock"
+                            and Path(series[0]).resolve() == (directory / row["filename"]).resolve()):
+                        con.execute("UPDATE hourly_series SET time_basis='UTC', metadata=? WHERE id=?",
+                                    [json.dumps(metadata), f"{sid}:discharge:hourly"])
+        except (OSError, UnicodeError, csv.Error) as exc:
+            warnings.warn(f"Could not identify retained LamaH imports: {exc}")
 
     def _remove_hourly_weather_archives(self):
         """Retry narrowly scoped legacy archive cleanup on every startup."""
@@ -428,67 +503,108 @@ class Database:
             row["missing_percentage"] = 100 * row["missing_count"] / expected if expected else None
         return rows
 
-    def prepared_chart_series(self, series_ids, start, end, river="gail"):
-        """Read only the published snapshot, independent of source/station selections."""
+    def preparation_measurements(self, river="gail", frequency="daily"):
+        check_frequency(frequency)
+        if frequency == "daily":
+            return self.daily_measurements(river)
         get_river(river)
+        rows = self.query("""
+            SELECT s.id, s.station_id, s.parameter, s.unit, 'hourly' AS frequency,
+                t.name, t.kind, coalesce(s.time_basis, 'unspecified wall-clock') AS time_basis,
+                CAST(min(o.observed_at) FILTER (WHERE isfinite(o.value)) AS VARCHAR) AS first_day,
+                CAST(max(o.observed_at) FILTER (WHERE isfinite(o.value)) AS VARCHAR) AS last_day,
+                count(o.observed_at) FILTER (WHERE isfinite(o.value)) AS valid_count
+            FROM hourly_series s JOIN stations t ON t.id=s.station_id
+            JOIN hourly_station_selections hs ON hs.station_id=s.station_id
+            JOIN river_stations rs ON rs.river_id=hs.river_id AND rs.station_id=hs.station_id
+            LEFT JOIN hourly_observations o ON o.series_id=s.id
+            WHERE hs.river_id=?
+            GROUP BY s.id, s.station_id, s.parameter, s.unit, t.name, t.kind, s.time_basis
+            ORDER BY t.name, s.station_id, s.parameter, s.id
+        """, [river])
+        for row in rows:
+            expected = (step_count(datetime.fromisoformat(row["first_day"]),
+                                   datetime.fromisoformat(row["last_day"]), frequency)
+                        if row["first_day"] else None)
+            row["missing_count"] = expected - row["valid_count"] if expected else None
+            row["missing_percentage"] = 100 * row["missing_count"] / expected if expected else None
+        return rows
+
+    def prepared_chart_series(self, series_ids, start, end, river="gail", frequency="daily"):
+        """Read the snapshot over inclusive calendar dates, including all hours of the last day."""
+        get_river(river)
+        check_frequency(frequency)
         if not series_ids or not start or not end:
             return []
         placeholders = ",".join("?" for _ in series_ids)
         return self.query(f"""
             SELECT m.series_id, m.station_id, m.station_name, m.parameter, m.unit,
-                o.day, o.value
+                o.observed_at AS day, o.value
             FROM prepared_measurements m
             JOIN prepared_observations o
-                ON o.river_id=m.river_id AND o.series_id=m.series_id
-            WHERE m.river_id=? AND m.series_id IN ({placeholders})
-                AND o.day BETWEEN ? AND ?
-            ORDER BY m.series_id, o.day
-        """, [river, *series_ids, start, end])
+                ON o.river_id=m.river_id AND o.frequency=m.frequency AND o.series_id=m.series_id
+            WHERE m.river_id=? AND m.frequency=? AND m.series_id IN ({placeholders})
+                AND o.observed_at >= ?::TIMESTAMP AND o.observed_at < ?::TIMESTAMP + INTERVAL '1 day'
+            ORDER BY m.series_id, o.observed_at
+        """, [river, frequency, *series_ids, start[:10], end[:10]])
 
-    def prepared_summary(self, river="gail"):
+    def prepared_summary(self, river="gail", frequency="daily"):
         get_river(river)
+        check_frequency(frequency)
+        stamp_type = "DATE" if frequency == "daily" else "TIMESTAMP"
         with self.lock:
-            rows = self.query("""
-                SELECT river_id, run_id, created_at, CAST(first_day AS VARCHAR) AS first_day,
-                    CAST(last_day AS VARCHAR) AS last_day, measurement_count, day_count,
-                    row_count, missing_count
-                FROM prepared_datasets WHERE river_id=?
-            """, [river])
+            rows = self.query(f"""
+                SELECT river_id, frequency, run_id, created_at,
+                    CAST(first_at::{stamp_type} AS VARCHAR) AS first_day,
+                    CAST(last_at::{stamp_type} AS VARCHAR) AS last_day,
+                    measurement_count, step_count, row_count, missing_count, time_basis
+                FROM prepared_datasets WHERE river_id=? AND frequency=?
+            """, [river, frequency])
             if not rows:
                 return None
             summary = rows[0]
             summary["measurements"] = self.query("""
                 SELECT series_id, station_id, station_name, kind, parameter, unit,
                     valid_count, missing_count
-                FROM prepared_measurements WHERE river_id=? ORDER BY station_name, parameter, series_id
-            """, [river])
+                FROM prepared_measurements WHERE river_id=? AND frequency=?
+                ORDER BY station_name, parameter, series_id
+            """, [river, frequency])
             return summary
 
-    def prepare_measurements(self, series_ids, river="gail", run_id=None, report=None):
-        """Atomically publish a river-scoped snapshot; never alter source observations."""
+    def prepare_measurements(self, series_ids, river="gail", run_id=None, report=None, frequency="daily"):
+        """Atomically publish a river/frequency snapshot; never alter source observations."""
         get_river(river)
+        check_frequency(frequency)
         ids = sorted(set(series_ids or []))
         run_id = run_id or uuid4().hex
         report = report or (lambda *args: None)
-        report("validate", "running", f"Checking {len(ids)} selected daily measurements…")
+        report("validate", "running", f"Checking {len(ids)} selected {frequency} measurements…")
         with self.transaction() as con:
             # Validate and read sources under the same lock/transaction as publication.
-            measurements = self.daily_measurements(river)
-            start, end = common_range(measurements, ids)
+            measurements = self.preparation_measurements(river, frequency)
+            start, end = common_range(measurements, ids, frequency)
             chosen = [row for row in measurements if row["id"] in ids]
-            days = (end - start).days + 1
+            steps = step_count(start, end, frequency)
+            interval = "hour" if frequency == "hourly" else "day"
+            basis = chosen[0].get("time_basis", "calendar date")
             report("validate", "completed",
-                   f"{len(ids)} inputs · {start} → {end} · {days:,} days in common.")
-            report("trim", "running", "Trimming inputs and making missing calendar days explicit…")
+                   f"{len(ids)} inputs · {start} → {end} · {steps:,} {interval}s in common · {basis}.")
+            report("trim", "running", f"Trimming inputs and making missing {interval}s explicit…")
             placeholders = ",".join("?" for _ in ids)
+            source_table = "hourly_series" if frequency == "hourly" else "series"
+            observations = "hourly_observations" if frequency == "hourly" else "observations"
+            stamp = "observed_at" if frequency == "hourly" else "day"
+            originals = ("TRY_CAST(o.original_value AS DOUBLE), o.original_value, o.ckhs, o.qceq, o.qcol"
+                         if frequency == "hourly" else
+                         "o.source_value, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR")
             con.execute(f"""
                 CREATE TEMP TABLE preparation_stage AS
-                SELECT s.id AS series_id, CAST(d.day AS DATE) AS day,
+                SELECT s.id AS series_id, d.stamp AS observed_at,
                     CASE WHEN isfinite(o.value) THEN o.value ELSE NULL END AS value,
-                    o.quality_flag, o.source_value
-                FROM series s
-                CROSS JOIN generate_series(?::DATE, ?::DATE, INTERVAL '1 day') AS d(day)
-                LEFT JOIN observations o ON o.series_id=s.id AND o.day=CAST(d.day AS DATE)
+                    o.quality_flag, {originals}
+                FROM {source_table} s
+                CROSS JOIN generate_series(?::TIMESTAMP, ?::TIMESTAMP, INTERVAL '1 {interval}') AS d(stamp)
+                LEFT JOIN {observations} o ON o.series_id=s.id AND o.{stamp}=d.stamp
                 WHERE s.id IN ({placeholders})
             """, [start, end, *ids])
             counts = {sid: (valid, missing) for sid, valid, missing in con.execute("""
@@ -497,26 +613,27 @@ class Database:
             """).fetchall()}
             missing = sum(count[1] for count in counts.values())
             report("trim", "completed",
-                   f"{days * len(ids):,} aligned rows · {missing:,} missing values kept as null.")
+                   f"{steps * len(ids):,} aligned rows · {missing:,} missing values kept as null.")
             report("save", "running", "Saving the new river snapshot in one transaction…")
             for table in ("prepared_observations", "prepared_measurements", "prepared_datasets"):
-                con.execute(f"DELETE FROM {table} WHERE river_id=?", [river])
+                con.execute(f"DELETE FROM {table} WHERE river_id=? AND frequency=?", [river, frequency])
             con.execute("""
-                INSERT INTO prepared_datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, [river, run_id, now(), start, end, len(ids), days, days * len(ids), missing])
+                INSERT INTO prepared_datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [river, frequency, run_id, now(), start, end, len(ids), steps,
+                  steps * len(ids), missing, basis])
             for row in chosen:
                 valid, gaps = counts[row["id"]]
                 con.execute("""
-                    INSERT INTO prepared_measurements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, [river, row["id"], row["station_id"], row["name"], row["parameter"],
-                      row["unit"], row["frequency"], row["kind"], row["first_day"],
-                      row["last_day"], valid, gaps])
+                    INSERT INTO prepared_measurements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, [river, frequency, row["id"], row["station_id"], row["name"], row["parameter"],
+                      row["unit"], row["kind"], row["first_day"],
+                      row["last_day"], valid, gaps, basis])
             con.execute("""
                 INSERT INTO prepared_observations
-                SELECT ?, series_id, day, value, quality_flag, source_value FROM preparation_stage
-            """, [river])
+                SELECT ?, ?, * FROM preparation_stage
+            """, [river, frequency])
             con.execute("DROP TABLE preparation_stage")
-            summary = self.prepared_summary(river)
+            summary = self.prepared_summary(river, frequency)
         report("save", "completed", "Saved successfully. Original measurements are unchanged.")
         return summary
 
@@ -610,7 +727,7 @@ class Database:
                 (row["last_success"] for row in summaries), default=None)
         return stations
 
-    def import_hourly_values(self, station_id, values, source_path):
+    def import_hourly_values(self, station_id, values, source_path, metadata=None):
         """Publish one validated file atomically, retaining omitted timestamps."""
         series_id = f"{station_id}:discharge:hourly"
         with self.transaction() as con:
@@ -623,12 +740,15 @@ class Database:
             try:
                 con.execute("""
                     INSERT INTO hourly_series
-                        (id, station_id, parameter, unit, source_path, last_success)
-                    VALUES (?, ?, 'discharge', 'm³/s', ?, ?)
+                        (id, station_id, parameter, unit, source_path, last_success, time_basis, metadata)
+                    VALUES (?, ?, 'discharge', 'm³/s', ?, ?, ?, ?)
                     ON CONFLICT (id) DO UPDATE SET
                         source_path=excluded.source_path,
-                        last_success=excluded.last_success
-                """, [series_id, station_id, str(source_path), now()])
+                        last_success=excluded.last_success,
+                        time_basis=excluded.time_basis, metadata=excluded.metadata
+                """, [series_id, station_id, str(source_path), now(),
+                      "UTC" if metadata else "unspecified wall-clock",
+                      json.dumps(metadata) if metadata else None])
                 con.execute("""
                     INSERT INTO hourly_observations
                         (series_id, observed_at, value, original_value, ckhs, qceq, qcol)

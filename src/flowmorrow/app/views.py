@@ -1,7 +1,7 @@
 """Pure figure builders, also usable without a running Dash server."""
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from dash import dcc, html
 import plotly.graph_objects as go
@@ -155,7 +155,8 @@ def chart(rows, parameter, start, end):
     return fig
 
 
-def prepared_chart(rows, left, right, start, end, revision="", empty_message=None):
+def prepared_chart(rows, left, right, start, end, revision="", empty_message=None,
+                   frequency="daily", time_basis=""):
     """Plot the aligned snapshot as stored, including explicit null gaps."""
     fig = go.Figure()
     groups = defaultdict(list)
@@ -169,6 +170,8 @@ def prepared_chart(rows, left, right, start, end, revision="", empty_message=Non
                 continue
             meta = values[0]
             title = PARAMETERS.get(meta["parameter"], (meta["parameter"], ""))[0]
+            if frequency == "hourly":
+                title = title.replace("Daily mean ", "").replace("Daily ", "").capitalize()
             if meta["unit"] not in axis_units[axis]:
                 axis_units[axis].append(meta["unit"])
             fig.add_trace(go.Scatter(
@@ -176,12 +179,17 @@ def prepared_chart(rows, left, right, start, end, revision="", empty_message=Non
                 mode="lines", yaxis=axis, connectgaps=False,
                 name=f"{meta['station_name']} · {title} ({meta['unit']})"
                      + f" · {'left' if axis == 'y' else 'right'}",
-                hovertemplate="%{x|%Y-%m-%d}<br>%{y} " + meta["unit"]
+                hovertemplate=("%{x|%Y-%m-%d %H:%M} " + time_basis if frequency == "hourly"
+                               else "%{x|%Y-%m-%d}") + "<br>%{y} " + meta["unit"]
                               + "<extra>%{fullData.name}</extra>",
             ))
+    chart_end = ((datetime.fromisoformat(end[:10]) + timedelta(days=1)).isoformat()
+                 if frequency == "hourly" and end else end)
     fig.update_layout(
-        title="Prepared measurements", xaxis_title="Published observation date",
-        xaxis={"type": "date", "range": [start, end], "autorange": False}
+        title="Prepared measurements",
+        xaxis_title=f"Published observation time · {time_basis}" if frequency == "hourly"
+                    else "Published observation date",
+        xaxis={"type": "date", "range": [start, chart_end], "autorange": False}
               if start and end else {"type": "date"},
         yaxis={"title": " / ".join(axis_units["y"]) or "Left axis"},
         yaxis2={"title": " / ".join(axis_units["y2"]) or "Right axis",

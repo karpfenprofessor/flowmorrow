@@ -173,14 +173,14 @@ class BrowserTests(unittest.TestCase):
                                     entered, release = Event(), Event()
                                     original = db.prepare_measurements
 
-                                    def gated_prepare(ids, river, run_id, report):
+                                    def gated_prepare(ids, river, run_id, report, frequency="daily"):
                                         def observe(step, status, message):
                                             report(step, status, message)
                                             if step == "trim" and status == "running":
                                                 entered.set()
                                                 if not release.wait(15):
                                                     raise RuntimeError("Browser did not release test gate")
-                                        return original(ids, river, run_id, observe)
+                                        return original(ids, river, run_id, observe, frequency)
 
                                     with patch.object(db, "prepare_measurements", gated_prepare):
                                         try:

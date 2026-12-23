@@ -35,6 +35,14 @@ class PreparationBrowserTests(unittest.TestCase):
                     "parameter": "precipitation", "unit": "mm",
                 }])
             db.apply_selection(["1", "geosphere:1", "geosphere:2"], "gail")
+            db.apply_hourly_selection(["1"], "gail")
+            db.execute("""
+                INSERT INTO hourly_series (id, station_id, parameter, unit, time_basis)
+                VALUES ('hourly-q', '1', 'discharge', 'm³/s', 'UTC');
+                INSERT INTO hourly_observations (series_id, observed_at, value) VALUES
+                    ('hourly-q', '2024-01-03 00:00:00', 1),
+                    ('hourly-q', '2024-01-03 02:00:00', 3);
+            """)
             for sid, values in ((daily["id"], (0, None, 5)), ("level", (10, 20, 30)),
                                 ("rain-1", (1, 2, 3)), ("rain-2", (4, 5, 6))):
                 for day, value in enumerate(values, 1):
@@ -61,6 +69,7 @@ class PreparationBrowserTests(unittest.TestCase):
                         errors = []
                         page.on("pageerror", lambda error: errors.append(str(error)))
                         page.goto(f"http://127.0.0.1:{server.server_port}")
+                        page.locator("#model-frequency-toggle").click()
                         page.get_by_text("Model", exact=True).click()
                         expect(page.locator("#preparation-chart-coverage")).to_contain_text(
                             "4 measurements", timeout=20000)
@@ -124,6 +133,7 @@ class PreparationBrowserTests(unittest.TestCase):
                         expect(page.locator("#preparation-chart-coverage")).to_contain_text(
                             "4 measurements", timeout=20000)
                         page.reload()
+                        page.locator("#model-frequency-toggle").click()
                         page.get_by_text("Model", exact=True).click()
                         expect(page.locator("#preparation-chart-coverage")).to_contain_text(
                             "4 measurements", timeout=20000)
@@ -138,8 +148,34 @@ class PreparationBrowserTests(unittest.TestCase):
                         page.wait_for_function("""() => {
                             const graph = document.querySelector('#preparation-chart .js-plotly-plot');
                             return graph?.data.length === 1
-                                && graph.data.every(t => t.name.includes('water level'));
+                                 && graph.data.every(t => t.name.includes('water level'));
+                         }""")
+                        # The toggle switches the actual input table and saved snapshot.
+                        page.locator("#model-frequency-toggle").click()
+                        expect(table).to_contain_text("hourly")
+                        expect(table).not_to_contain_text("Daily mean water level")
+                        expect(page.locator("#preparation-chart-coverage")).to_contain_text(
+                            "No prepared dataset")
+                        table.get_by_role("checkbox").last.check()
+                        page.locator("#preparation-start").click()
+                        expect(page.locator("#preparation-result")).to_contain_text("Hourly")
+                        expect(page.locator("#preparation-run-status")).to_have_text(
+                            "Complete", timeout=20000)
+                        choose("right", "Station 1")
+                        page.wait_for_function("""() => {
+                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
+                            return graph?.data.length === 1 && graph.data[0].x.length === 3
+                                && graph.data[0].y[1] === null
+                                && graph.data[0].hovertemplate.includes('%H:%M')
+                                && graph.layout.xaxis.title.text.includes('UTC');
                         }""")
+                        self.assertEqual(db.prepared_summary()["row_count"], 3)
+                        self.assertEqual(db.prepared_summary("gail", "hourly")["row_count"], 3)
+                        page.locator("#model-frequency-toggle").click()
+                        expect(table).to_contain_text("Daily mean water level")
+                        expect(page.locator("#preparation-result")).to_contain_text("Daily")
+                        expect(page.locator("#preparation-chart-coverage")).to_contain_text(
+                            "1 measurements")
                         river = page.locator("#river-selector input")
                         river.fill("Isel")
                         river.press("Enter")

@@ -40,7 +40,7 @@ SECTIONS = (
         "Rivers and measurements",
         "Catalogue, river membership, station selections and source measurements. "
         "Hourly weather readings and chunk provenance are stored only in DuckDB; weather times are UTC, "
-        "while discharge imports retain unspecified wall-clock times.",
+        "as are verified LamaH-CE discharge imports. Other discharge times remain unspecified wall-clock.",
         ("rivers", "river_stations", "hourly_station_selections", "stations", "series",
          "observations", "hourly_series", "hourly_observations", "hourly_weather_chunks"),
     ),
@@ -52,7 +52,7 @@ SECTIONS = (
     ),
     Section(
         "Prepared data and forecasts",
-        "Per-river published snapshots and forecast rows. Snapshot station and "
+        "Per-river and frequency published snapshots, with timestamped values, and per-river forecasts. Snapshot station and "
         "series columns are retained copies, not links to the live catalogue.",
         ("prepared_datasets", "prepared_measurements", "prepared_observations",
          "weather_forecast_runs", "weather_forecast_hours", "rivers"),
@@ -79,10 +79,10 @@ RELATIONSHIPS = (
     Relationship("discovery_runs", ("id",), "discovery_events", ("run_id",)),
     Relationship("rivers", ("id",), "prepared_datasets", ("river_id",)),
     Relationship("rivers", ("id",), "weather_forecast_runs", ("river_id",)),
-    Relationship("prepared_datasets", ("river_id",), "prepared_measurements",
-                 ("river_id",)),
-    Relationship("prepared_measurements", ("river_id", "series_id"),
-                 "prepared_observations", ("river_id", "series_id")),
+    Relationship("prepared_datasets", ("river_id", "frequency"), "prepared_measurements",
+                 ("river_id", "frequency")),
+    Relationship("prepared_measurements", ("river_id", "frequency", "series_id"),
+                  "prepared_observations", ("river_id", "frequency", "series_id")),
     Relationship("weather_forecast_runs", ("river_id",),
                  "weather_forecast_hours", ("river_id",)),
 )

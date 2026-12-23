@@ -1,0 +1,279 @@
+"""Offline hourly snapshots, frequency isolation, migration and callback regressions."""
+
+import csv
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import duckdb
+from dash import no_update
+
+from flowmorrow.app import create_app
+from flowmorrow.app.preparation import selected_inputs
+from flowmorrow.hourly import HourlyImporter
+from flowmorrow.preparation import PreparationManager
+from flowmorrow.storage.database import Database
+from test_history import series, station
+from test_weather import weather_station
+
+
+class HourlyPreparationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.db = Database(self.temp.name)
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(lambda: self.db.close())
+        self.db.save_stations([station("1"), station("2")], "gail")
+        self.db.save_stations([station("1")], "isel")
+        self.db.save_stations([weather_station()], "gail", kinds=["weather"])
+        self.q = "1:discharge:hourly"
+        self.rain = "hourly-rain"
+        self.db.execute("""
+            INSERT INTO hourly_series (id, station_id, parameter, unit, time_basis)
+            VALUES (?, '1', 'discharge', 'm³/s', 'UTC'),
+                   (?, 'geosphere:1', 'precipitation', 'mm', 'UTC'),
+                   ('unselected', '2', 'discharge', 'm³/s', 'UTC')
+        """, [self.q, self.rain])
+        for hour, value in [(0, 0), (1, None), (3, 5), (4, float("inf"))]:
+            self.db.execute("""
+                INSERT INTO hourly_observations
+                    (series_id, observed_at, value, original_value, ckhs, qceq, qcol)
+                VALUES (?, ?, ?, ?, '1', '2', '3')
+            """, [self.q, datetime(2024, 3, 31, hour), value, "-999" if value is None else str(value)])
+        for hour in (1, 2, 3):
+            self.db.execute("""
+                INSERT INTO hourly_observations
+                    (series_id, observed_at, value, original_value, quality_flag)
+                VALUES (?, ?, ?, ?, '20')
+            """, [self.rain, datetime(2024, 3, 31, hour), hour, str(hour)])
+        self.db.apply_hourly_selection(["1", "geosphere:1"], "gail")
+
+    def callback(self, app, output):
+        return next(v["callback"].__wrapped__ for k, v in app.callback_map.items() if output in k)
+
+    def prepare(self, ids=None, river="gail"):
+        return self.db.prepare_measurements(ids or [self.q, self.rain], river, frequency="hourly")
+
+    def test_hourly_coverage_overlap_gaps_and_all_quality_fields(self):
+        rows = {r["id"]: r for r in self.db.preparation_measurements(frequency="hourly")}
+        self.assertEqual(set(rows), {self.q, self.rain})
+        self.assertEqual((rows[self.q]["valid_count"], rows[self.q]["missing_count"]), (2, 2))
+        before = self.db.query("SELECT * FROM hourly_observations ORDER BY series_id, observed_at")
+        saved = self.prepare()
+        self.assertEqual((saved["first_day"], saved["last_day"]),
+                         ("2024-03-31 01:00:00", "2024-03-31 03:00:00"))
+        self.assertEqual((saved["step_count"], saved["row_count"], saved["missing_count"]), (3, 6, 2))
+        self.assertEqual(saved["time_basis"], "UTC")
+        q = self.db.query("""
+            SELECT * FROM prepared_observations WHERE series_id=? ORDER BY observed_at
+        """, [self.q])
+        # UTC spring DST date still has a 02:00 hour.
+        self.assertEqual([r["observed_at"].hour for r in q], [1, 2, 3])
+        self.assertEqual([r["value"] for r in q], [None, None, 5])
+        self.assertEqual((q[0]["source_value"], q[0]["original_value"], q[0]["ckhs"],
+                          q[0]["qceq"], q[0]["qcol"]), (-999, "-999", "1", "2", "3"))
+        self.assertIsNone(q[1]["ckhs"])
+        self.assertEqual(self.db.query(
+            "SELECT quality_flag FROM prepared_observations WHERE series_id=?", [self.rain]),
+            [{"quality_flag": "20"}] * 3)
+        self.assertEqual(before, self.db.query(
+            "SELECT * FROM hourly_observations ORDER BY series_id, observed_at"))
+
+    def test_daily_hourly_and_rivers_publish_independently_and_survive_reopening(self):
+        daily = series("1")
+        self.db.save_series("1", [daily])
+        self.db.apply_selection(["1"])
+        self.db.execute("INSERT INTO observations (series_id, day, value) VALUES (?, '2024-01-01', 9)",
+                        [daily["id"]])
+        saved_daily = self.db.prepare_measurements([daily["id"]])
+        self.db.apply_hourly_selection(["1"], "isel")
+        saved_isel = self.prepare([self.q], "isel")
+        self.prepare()
+        saved_hourly = self.prepare([self.rain])
+        self.assertEqual(self.db.prepared_summary(), saved_daily)
+        self.assertEqual(self.db.prepared_summary("isel", "hourly"), saved_isel)
+        self.db.execute("UPDATE hourly_observations SET value=999")
+        self.db.apply_hourly_selection([])
+        self.db.close()
+        self.db = Database(self.temp.name)
+        self.assertEqual(self.db.prepared_summary("gail", "hourly"), saved_hourly)
+        self.assertEqual([r["value"] for r in self.db.prepared_chart_series(
+            [self.rain], "2024-03-31", "2024-03-31", frequency="hourly")], [1, 2, 3])
+        self.assertEqual(self.db.prepared_chart_series(
+            [self.rain], "2024-03-31", "2024-03-31"), [])
+        self.assertEqual(self.db.prepared_chart_series(
+            [self.rain], "2024-03-31", "2024-03-31", "isel", "hourly"), [])
+
+    def test_incompatible_time_bases_no_overlap_and_stale_selection_preserve_snapshot(self):
+        saved = self.prepare()
+        self.db.execute("UPDATE hourly_series SET time_basis='unspecified wall-clock' WHERE id=?",
+                        [self.q])
+        with self.assertRaisesRegex(ValueError, "incompatible time bases"):
+            self.prepare()
+        self.db.execute("UPDATE hourly_series SET time_basis='UTC'")
+        self.db.execute("UPDATE hourly_observations SET observed_at=observed_at + INTERVAL '1 year' "
+                        "WHERE series_id=?", [self.rain])
+        with self.assertRaisesRegex(ValueError, "no overlapping"):
+            self.prepare()
+        for ids in ([self.q, "unselected"], ["unavailable"]):
+            with self.assertRaises(ValueError):
+                self.prepare(ids)
+        with self.assertRaises(ValueError):
+            self.db.prepared_summary(frequency="monthly")
+        self.assertEqual(self.db.prepared_summary("gail", "hourly"), saved)
+
+    def test_hourly_failed_publication_rolls_back_and_can_retry(self):
+        saved = self.prepare()
+        before = self.db.query("SELECT * FROM prepared_observations ORDER BY series_id, observed_at")
+        transaction = self.db.transaction
+
+        class FailPublication:
+            def __init__(self, con):
+                self.con = con
+
+            def execute(self, sql, params=None):
+                if "INSERT INTO prepared_observations" in sql:
+                    raise RuntimeError("Simulated disk failure")
+                return self.con.execute(sql, params or [])
+
+        @contextmanager
+        def failing():
+            with transaction() as con:
+                yield FailPublication(con)
+
+        with patch.object(self.db, "transaction", failing), self.assertRaises(RuntimeError):
+            self.prepare([self.rain])
+        self.assertEqual(self.db.prepared_summary("gail", "hourly"), saved)
+        self.assertEqual(before, self.db.query(
+            "SELECT * FROM prepared_observations ORDER BY series_id, observed_at"))
+        self.prepare([self.rain])
+
+    def test_worker_progress_and_saved_results_are_frequency_scoped(self):
+        manager = PreparationManager(self.db)
+        manager.start([self.q], frequency="hourly", background=False)
+        self.assertEqual(manager.snapshot("gail", "hourly")["run"]["status"], "success")
+        self.assertIsNone(manager.snapshot("gail")["run"])
+        saved = manager.snapshot("gail", "hourly")["saved"]
+        manager.start(["missing"], background=False)
+        self.assertEqual(manager.snapshot("gail")["run"]["status"], "failed")
+        self.assertEqual(manager.snapshot("gail", "hourly")["saved"], saved)
+        manager.guard.acquire()
+        try:
+            with self.assertRaisesRegex(ValueError, "already running"):
+                manager.start([self.q], frequency="hourly")
+        finally:
+            manager.guard.release()
+
+    def test_callbacks_follow_toggle_reject_stale_start_and_plot_hours(self):
+        self.prepare()
+        app = create_app(self.db)
+        refresh = self.callback(app, "preparation-measurements.data")
+        with patch("flowmorrow.app.preparation.ctx") as ctx:
+            ctx.triggered_id = "model-frequency-toggle"
+            rows, selected, _, context = refresh(
+                [], "gail", "", "", 0, [], [], [], [], None, "hourly")
+        self.assertEqual({r["series_id"] for r in rows}, {self.q, self.rain})
+        self.assertIs(selected, no_update)
+        self.assertEqual(context["frequency"], "hourly")
+        ids = [r["id"] for r in rows]
+        context["selected_ids"] = ids
+        start = self.callback(app, "preparation-request.data")
+        with patch.object(app.flowmorrow_preparation, "start", return_value="run") as worker:
+            request, error = start(1, "gail", rows, ids, context, "hourly")
+            self.assertEqual(request["frequency"], "hourly")
+            self.assertEqual(error, "")
+            worker.assert_called_once_with([r["series_id"] for r in rows], "gail", frequency="hourly")
+        with self.assertRaises(ValueError):
+            selected_inputs(rows, ids, context, "gail", "daily")
+        self.assertIn("current river and frequency", start(1, "gail", rows, ids, context, "daily")[1])
+        controls = self.callback(app, "preparation-chart-context.data")
+        with patch("flowmorrow.app.preparation.ctx") as ctx:
+            ctx.triggered_id = "model-frequency-toggle"
+            chart = controls("gail", None, 0, "model", "preparation", 0,
+                             {"river": "gail", "frequency": "daily"}, [], ["1"], "hourly")
+        self.assertEqual(chart[4], [])
+        self.assertEqual(chart[5:9], ("2024-03-31",) * 4)
+        render = self.callback(app, "preparation-chart.figure")
+        fig = render(chart[0], ["geosphere:1"], ["1"], chart[5], chart[6], "gail", 0, 0, "hourly")
+        self.assertEqual(len(fig.data), 2)
+        self.assertIn("%H:%M", fig.data[0].hovertemplate)
+        self.assertIn("UTC", fig.layout.xaxis.title.text)
+        self.assertEqual(fig.layout.xaxis.range[-1], "2024-04-01T00:00:00")
+        stale = render(chart[0], [], ["1"], chart[5], chart[6], "gail", 0, 0, "daily")
+        self.assertFalse(stale.data)
+        self.assertTrue(all(not t.connectgaps for t in fig.data))
+
+    def test_verified_lamah_import_and_existing_import_upgrade_do_not_shift_hours(self):
+        directory = Path(self.temp.name) / "hourly" / "extracted"
+        directory.mkdir(parents=True)
+        source = directory / "1-discharge-hourly.csv"
+        source.write_text("YYYY;MM;DD;hh;mm;qobs;ckhs;qceq;qcol\n2024;7;1;12;0;5;1;2;3\n")
+        with (directory / "station-manifest.csv").open("w", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["river", "ehyd_station_id", "status", "filename", "discharge_unit", "lamah_id"])
+            writer.writerow(["gail", "1", "extracted", source.name, "m3/s", "565"])
+        self.assertIn("imported 1", HourlyImporter(self.db).run("gail"))
+        row = self.db.query("SELECT * FROM hourly_series WHERE id=?", [self.q])[0]
+        self.assertEqual(row["time_basis"], "UTC")
+        self.assertIn("LamaH-CE", row["metadata"])
+        before = self.db.query("SELECT * FROM hourly_observations ORDER BY series_id, observed_at")
+        # Simulate the former import behavior, then reopen with its retained manifest.
+        self.db.execute("UPDATE hourly_series SET time_basis='unspecified wall-clock', metadata=NULL "
+                        "WHERE id=?", [self.q])
+        self.db.close()
+        self.db = Database(self.temp.name)
+        self.assertEqual(self.db.query("SELECT time_basis FROM hourly_series WHERE id=?",
+                                       [self.q])[0]["time_basis"], "UTC")
+        self.assertEqual(before, self.db.query(
+            "SELECT * FROM hourly_observations ORDER BY series_id, observed_at"))
+
+
+class PreparationMigrationTests(unittest.TestCase):
+    def test_legacy_daily_snapshots_migrate_without_loss_and_migration_is_repeatable(self):
+        with TemporaryDirectory() as directory:
+            con = duckdb.connect(str(Path(directory) / "flowmorrow.duckdb"))
+            con.execute("""
+                CREATE TABLE prepared_datasets (
+                    river_id VARCHAR PRIMARY KEY, run_id VARCHAR, created_at VARCHAR,
+                    first_day DATE, last_day DATE, measurement_count INTEGER,
+                    day_count INTEGER, row_count BIGINT, missing_count BIGINT
+                );
+                CREATE TABLE prepared_measurements (
+                    river_id VARCHAR, series_id VARCHAR, station_id VARCHAR, station_name VARCHAR,
+                    parameter VARCHAR, unit VARCHAR, frequency VARCHAR, kind VARCHAR,
+                    source_first_day DATE, source_last_day DATE,
+                    valid_count BIGINT, missing_count BIGINT, PRIMARY KEY (river_id, series_id)
+                );
+                CREATE TABLE prepared_observations (
+                    river_id VARCHAR, series_id VARCHAR, day DATE, value DOUBLE,
+                    quality_flag VARCHAR, source_value DOUBLE, PRIMARY KEY (river_id, series_id, day)
+                );
+                INSERT INTO prepared_datasets VALUES
+                    ('gail', 'old-run', '2024-01-01', '2024-02-28', '2024-03-01', 1, 3, 3, 1);
+                INSERT INTO prepared_measurements VALUES
+                    ('gail', 'q', '1', 'Gauge', 'discharge', 'm³/s', 'daily', 'water',
+                     '2024-02-28', '2024-03-01', 2, 1);
+                INSERT INTO prepared_observations VALUES
+                    ('gail', 'q', '2024-02-28', 0, '20', 0),
+                    ('gail', 'q', '2024-02-29', NULL, NULL, NULL),
+                    ('gail', 'q', '2024-03-01', 5, '20', 5);
+            """)
+            con.close()
+            for _ in range(2):
+                db = Database(directory)
+                try:
+                    saved = db.prepared_summary()
+                    self.assertEqual(saved["run_id"], "old-run")
+                    self.assertEqual((saved["step_count"], saved["missing_count"]), (3, 1))
+                    self.assertEqual(saved["time_basis"], "calendar date")
+                    self.assertIsNone(db.prepared_summary(frequency="hourly"))
+                    self.assertEqual([r["value"] for r in db.prepared_chart_series(
+                        ["q"], "2024-02-28", "2024-03-01")], [0, None, 5])
+                    self.assertEqual(db.query(
+                        "SELECT source_value, quality_flag FROM prepared_observations "
+                        "WHERE value=5"), [{"source_value": 5, "quality_flag": "20"}])
+                finally:
+                    db.close()

@@ -34,7 +34,8 @@ The **Daily / Hourly** toggle at the right of the **Model** main-menu tab sets
 which historical subtab opens when you enter Historical Measurements (and switches
 it immediately if already open). You can still choose either historical subtab
 manually without changing this default. The toggle starts on Hourly on page load;
-it does not change model preparation, training or stored data.
+it also selects the frequency used in **Model → Preparation**. Switching it does
+not prepare data or change saved snapshots. Training is not yet implemented.
 
 1. Choose **Gail** or **Isel**. On the first visit, Flowmorrow discovers stations
    without downloading measurements.
@@ -63,18 +64,23 @@ catchment are imported. Discover the catalogue first if necessary.
 Click **Import Station Data** to import all matching files for the current river,
 regardless of checkbox selection. **Import log** lists successful, skipped and
 failed files. The station measurement columns are then queried from DuckDB.
-Hourly weather downloads are separate from this file import. Hourly charts are
-not included.
+Hourly weather downloads are separate from this file import. Saved hourly
+preparations can be charted under **Model → Preparation**.
 
 CSV columns are `YYYY;MM;DD;hh;mm;qobs;ckhs;qceq;qcol`, with discharge in m³/s.
-Timestamps must be unique whole hours; source wall-clock times are preserved
-without assuming a timezone or applying daylight-saving conversions. Empty and
+Timestamps must be unique whole hours. Manifest entries with a positive `lamah_id`
+identify original LamaH-CE exports, whose hours are UTC/GMT
+([dataset paper, section 4.1](https://essd.copernicus.org/articles/13/4529/2021/#section4)).
+Those imports are labelled UTC without shifting hours or applying daylight saving.
+Previously imported series are also labelled UTC on startup when their retained
+manifest identifies LamaH-CE and its filename matches the stored source path.
+Other imports retain an unspecified wall-clock time basis. Empty and
 negative discharge codes become missing values; original values and the three
 quality fields are retained without quality filtering. Completeness counts
 missing hours between the first and last valid readings, inclusive.
 
 Hourly series and timestamped observations have separate tables in the same
-database, leaving Daily sync, charts and preparation unchanged. Re-imports update
+database, leaving Daily sync, charts and prepared snapshots unchanged. Re-imports update
 matching timestamps without duplicating rows or removing omitted readings.
 Each file is committed independently; a failed file retains its previous stored
 readings and successful-import timestamp. Imports read the extracted files directly
@@ -129,10 +135,9 @@ preserved; unrelated files and symlinks are not removed.
 **Weather timestamps are UTC** (`hourly_series.time_basis='UTC'`). GeoSphere
 hourly metadata and observation timestamps without an explicit offset are
 interpreted as UTC according to the dataset's time convention; explicit offsets
-are converted to UTC. Discharge timestamps remain source wall-clock times with an
-unspecified timezone and are not converted. They
-must not be joined directly to weather until the discharge time convention is
-confirmed. No hourly alignment, preparation or charts are added by this download.
+are converted to UTC. Verified LamaH-CE discharge hours are UTC as well.
+Other discharge imports retain unspecified wall-clock times. Preparation rejects
+selections with different time bases rather than silently aligning them.
 
 | Provider | Measurements | Interpretation |
 | --- | --- | --- |
@@ -145,21 +150,28 @@ retained without automatic quality filtering. The `-1` no-rain/no-snow code
 becomes zero; missing values remain gaps. Precipitation `0` means less than
 0.1 mm, which can include trace precipitation.
 
-## Prepare and chart daily data
+## Prepare and chart daily or hourly data
 
-Open **Model → Preparation** and check daily measurements from the current
-river's selected stations. Monthly series are excluded. Table filters do not
-uncheck hidden inputs; switching rivers clears the input selection.
+Open **Model → Preparation** and choose **Daily / Hourly** with the toggle.
+Check measurements from the current river's station selections in the matching
+Historical Measurements subtab. Monthly series are excluded. Table filters do not
+uncheck hidden inputs; switching rivers or frequency clears the input selection.
+The table, coverage preview, progress, saved result and chart follow the toggle.
 
 **Start preparation** aligns inputs from the latest first valid date through the
-earliest last valid date, inclusive. Inputs must overlap. Absent days and
+earliest last valid date or hour, inclusive. Inputs must overlap. Absent days/hours and
 non-finite values stay missing; there is no interpolation. A successful run
-replaces only this river's saved dataset. A failed run leaves the previous
-dataset intact. Source measurements are unchanged.
+replaces only this river and frequency's saved dataset: daily and hourly snapshots
+coexist. A failed run leaves the previous
+dataset intact. Source measurements are unchanged; original values and available
+quality fields are retained. A running job keeps its original river and frequency
+even if you switch views. Only one preparation runs at a time.
 
 In the prepared chart, select weather stations for the left axis and water
 stations for the right. Filter by date or zoom into the plot; **Reset filter**
-restores the full saved range. The snapshot survives restarts and later
+restores the full saved range. Date filters include every hour of the final day.
+Hourly charts initially show the last 31 calendar days and label the saved time
+basis, with hours in hover text. The snapshot survives restarts and later
 source-data revisions until you prepare again.
 
 ## Weather forecast
