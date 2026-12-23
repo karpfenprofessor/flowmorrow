@@ -7,7 +7,7 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from flowmorrow import __version__
 from flowmorrow.app.history import duration, history_view
-from flowmorrow.app import hourly, training, weather
+from flowmorrow.app import evaluation, hourly, training, weather
 from flowmorrow.app.preparation import (
     layout as preparation_layout, register_callbacks as register_preparation_callbacks,
 )
@@ -174,6 +174,8 @@ def create_app(database=None, sync_manager=None) -> Dash:
                     dcc.Tab(label="Preparation", value="preparation", children=[preparation_layout()],
                             className="model-subtab", selected_className="model-subtab--selected"),
                     dcc.Tab(label="Training", value="training", children=[training.layout()],
+                            className="model-subtab", selected_className="model-subtab--selected"),
+                    dcc.Tab(label="Evaluation", value="evaluation", children=[evaluation.layout()],
                             className="model-subtab", selected_className="model-subtab--selected"),
                 ]),
             ]),
@@ -482,6 +484,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
 
     register_preparation_callbacks(app, database)
     training.register_callbacks(app, database)
+    evaluation.register_callbacks(app, database)
     hourly.register_callbacks(app, database, station_map, manager)
     weather.register_callbacks(app, database)
     return app

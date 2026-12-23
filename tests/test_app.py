@@ -184,7 +184,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(find(hourly, "hourly-water-stations-table").row_selectable, "multi")
         self.assertEqual(find(hourly, "hourly-weather-stations-table").row_selectable, "multi")
 
-    def test_model_menu_has_preparation_and_training(self):
+    def test_model_menu_has_preparation_training_and_evaluation(self):
         app = self.app()
         tabs = find(app.layout, "main-tabs")
         self.assertEqual([tab.label for tab in tabs.children],
@@ -196,7 +196,9 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(subtabs.id, "model-tabs")
         self.assertEqual(subtabs.value, "preparation")
         self.assertEqual([(tab.label, tab.value) for tab in subtabs.children],
-                         [("Preparation", "preparation"), ("Training", "training")])
+                         [("Preparation", "preparation"), ("Training", "training"),
+                          ("Evaluation", "evaluation")])
+        self.assertIsNotNone(find(subtabs.children[2], "evaluation-chart"))
         self.assertIsNotNone(find(subtabs.children[1], "training-target"))
         self.assertTrue(find(subtabs.children[1], "training-start").disabled)
         self.assertIsNotNone(find(subtabs.children[0], "preparation-measurements"))

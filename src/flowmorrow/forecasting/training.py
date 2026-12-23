@@ -81,7 +81,7 @@ def resolve_inputs(summary, river, target):
     return {"target": discharge[0], "upstream": discharge[1:], "weather": weather}
 
 
-def read_snapshot(database, river, target, expected_run):
+def read_snapshot(database, river, target, expected_run, *, start=None, end=None):
     """Copy under the shared lock; feature building and fitting never hold it."""
     with database.lock:
         summary = database.prepared_summary(river, "hourly")
@@ -91,18 +91,23 @@ def read_snapshot(database, river, target, expected_run):
         series = [inputs["target"], *inputs["upstream"], *inputs["weather"]]
         ids = [row["series_id"] for row in series]
         placeholders = ",".join("?" for _ in ids)
+        bounds = ""
+        parameters = [river, *ids]
+        if start is not None and end is not None:
+            bounds = " AND observed_at BETWEEN ? AND ?"
+            parameters.extend([start, end])
         # pandas is only the transport into an isolated in-memory DuckDB connection.
         # All feature calculations below are SQL, not DataFrame transformations.
         observations = database.connection.execute(f"""
             SELECT series_id, observed_at, value, fill_method
             FROM prepared_observations
-            WHERE river_id=? AND frequency='hourly' AND series_id IN ({placeholders})
-        """, [river, *ids]).fetchdf()
+            WHERE river_id=? AND frequency='hourly' AND series_id IN ({placeholders}) {bounds}
+        """, parameters).fetchdf()
     return summary, inputs, observations
 
 
-def build_rows(observations, inputs, settings=None):
-    """SQL features on an explicit hourly grid; return ordered arrays for LightGBM."""
+def build_rows(observations, inputs, settings=None, *, cutoff=None):
+    """Shared training/replay features; replay keeps leads without observed labels."""
     settings = {**SETTINGS, **(settings or {})}
     history, horizon, stride = (settings[key] for key in
                                 ("history_hours", "max_lead_hours", "cutoff_stride_hours"))
@@ -172,6 +177,11 @@ def build_rows(observations, inputs, settings=None):
         """)
         blocks = []
         future_names = []
+        cutoff_filter = (
+            "p.observed_at = ?" if cutoff is not None else
+            f"date_diff('hour', (SELECT min(observed_at) FROM wide), p.observed_at) % {stride}=0"
+        )
+        label_filter = "" if cutoff is not None else "AND isfinite(f.target)"
         for lead in range(1, horizon + 1):
             future = [f"lead(v0, {lead}) OVER hours AS target"]
             names = []
@@ -203,10 +213,10 @@ def build_rows(observations, inputs, settings=None):
                     {', '.join('f.' + name for name in names)}
                 FROM past p JOIN future f USING (observed_at)
                 WHERE p.observed_at >= (SELECT min(observed_at) FROM wide) + INTERVAL '{history - 1} hours'
-                    AND date_diff('hour', (SELECT min(observed_at) FROM wide), p.observed_at) % {stride}=0
-                    AND isfinite(f.target) AND isfinite(p.discharge_now)
+                    AND {cutoff_filter}
+                    {label_filter} AND isfinite(p.discharge_now)
                 ORDER BY p.observed_at
-            """).fetchnumpy()
+            """, [cutoff] if cutoff is not None else []).fetchnumpy()
             blocks.append(block)
         columns = ["lead_hour", *feature_names, *future_names]
 

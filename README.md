@@ -251,6 +251,33 @@ files are untouched. The saved model can be reloaded with
 which returns a LightGBM Booster and its manifest. Live discharge predictions
 from weather forecasts are a subsequent feature.
 
+## Evaluate a saved hourly model
+
+Open **Model → Evaluation** with **Hourly** selected. Choose a station with a saved
+model and an inclusive date range. Use the arrows beside the date picker to open
+the previous or next adjacent 10-day window, bounded by the prepared period.
+Changing stations preserves overlapping dates and clears the previous replay.
+The aligned chart shows target
+discharge (left axis), all prepared temperature inputs (right axis), and
+precipitation bars below. Target and model-input upstream discharge traces are
+visible by default. Temperatures and available downstream reference gauges start
+hidden and can be toggled in the legend; downstream gauges are not model inputs.
+All timestamps are UTC, gaps stay missing, and weather traces show prepared values
+including fills. Feature construction uses the same fill rules as training.
+
+Click any hourly discharge point to run the saved model at that cutoff, using
+72 hours of history and observed future weather for the next 1–60 hours.
+The chart overlays predicted **discharge**, a constant-discharge persistence
+baseline, a cutoff marker and a shaded history window. Only points with the full
+history and future horizon inside the model's prepared period can be replayed.
+A changed preparation requires retraining; Evaluation never changes source data,
+prepared snapshots or saved models.
+
+**Replay is exploratory, not an independent accuracy test:** the published model
+was refitted on all usable rows, and future weather is observed rather than
+forecast. A separate error-by-lead chart displays the original chronological
+holdout MAE versus persistence, recorded before that refit.
+
 ## Weather forecast
 
 In **Forecast → Weather**, click **Load Weather Forecast** to fetch hourly
