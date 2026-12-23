@@ -3,10 +3,12 @@
 from contextlib import contextmanager
 from datetime import date, datetime, timezone, timedelta
 import json
+import hashlib
 import os
 from pathlib import Path
 from threading import RLock
 from uuid import uuid4
+import warnings
 
 import duckdb
 import pandas as pd
@@ -82,10 +84,13 @@ class Database:
             ALTER TABLE hourly_observations ADD COLUMN IF NOT EXISTS quality_flag VARCHAR;
             CREATE TABLE IF NOT EXISTS hourly_weather_chunks (
                 station_id VARCHAR, start_at TIMESTAMP, end_at TIMESTAMP,
-                url VARCHAR, archive_path VARCHAR, checksum VARCHAR, last_success VARCHAR,
+                url VARCHAR, checksum VARCHAR, last_success VARCHAR,
                 PRIMARY KEY (station_id, start_at, end_at)
             );
         """)
+        # Retain chunk provenance and observations, but no hourly weather archive references.
+        self.connection.execute(
+            "ALTER TABLE hourly_weather_chunks DROP COLUMN IF EXISTS archive_path")
         # Additive migration for databases created before user-controlled syncing.
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS catalog_available BOOLEAN DEFAULT true")
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS kind VARCHAR DEFAULT 'water'")
@@ -140,6 +145,26 @@ class Database:
                 message='Application stopped before discovery completed'
             WHERE status='running'
         """, [now()])
+        self._remove_hourly_weather_archives()
+
+    def _remove_hourly_weather_archives(self):
+        """Retry narrowly scoped legacy archive cleanup on every startup."""
+        directory = self.directory
+        for component in ("hourly", "weather", "raw"):
+            directory = directory / component
+            if directory.is_symlink() or directory.is_junction():
+                warnings.warn(f"Skipping hourly weather archive cleanup through symlink: {directory}")
+                return
+        try:
+            for path in directory.glob("*"):
+                length = {".json": 64, ".tmp": 32}.get(path.suffix)
+                if (length is not None and len(path.stem) == length
+                        and all(c in "0123456789abcdef" for c in path.stem)
+                        and not path.is_symlink() and path.is_file()):
+                    path.unlink(missing_ok=True)
+        except OSError as exc:
+            warnings.warn(f"Could not remove legacy hourly weather archives; "
+                          f"will retry on next startup: {exc}")
 
     @contextmanager
     def transaction(self):
@@ -616,12 +641,33 @@ class Database:
             finally:
                 con.unregister("hourly_import_values")
 
-    def import_hourly_weather(self, chunk, archive, checksum):
-        """Publish all validated weather parameters and their archive atomically."""
+    def missing_hourly_weather_ranges(self, station_id, code, first, last):
+        """Find absent timestamps; saved provider nulls are not absent observations."""
+        from flowmorrow.providers.hourly_weather import DATASET
+
+        return self.query("""
+            WITH points AS (
+                SELECT observed_at AS stamp FROM hourly_observations
+                WHERE series_id=? AND observed_at BETWEEN ? AND ?
+                UNION SELECT CAST(? AS TIMESTAMP) - INTERVAL 1 HOUR
+                UNION SELECT CAST(? AS TIMESTAMP) + INTERVAL 1 HOUR
+            ), intervals AS (
+                SELECT stamp, lead(stamp) OVER (ORDER BY stamp) AS following FROM points
+            )
+            SELECT stamp + INTERVAL 1 HOUR AS first_hour,
+                   following - INTERVAL 1 HOUR AS last_hour
+            FROM intervals WHERE following > stamp + INTERVAL 1 HOUR
+            ORDER BY stamp
+        """, [f"{station_id}:{DATASET}:{code}", first.replace(tzinfo=None),
+              last.replace(tzinfo=None), first.replace(tzinfo=None), last.replace(tzinfo=None)])
+
+    def import_hourly_weather(self, chunk):
+        """Publish validated weather parameters and provenance only in DuckDB."""
         from flowmorrow.providers.hourly_weather import DATASET, PRODUCTS
 
         sid = chunk["station_id"]
         success = now()
+        checksum = hashlib.sha256(chunk["body"]).hexdigest()
         start = chunk["start"].replace(tzinfo=None)
         end = chunk["end"].replace(tzinfo=None)
         with self.transaction() as con:
@@ -658,12 +704,12 @@ class Database:
                     con.unregister("hourly_weather_values")
             con.execute("""
                 INSERT INTO hourly_weather_chunks
-                    (station_id, start_at, end_at, url, archive_path, checksum, last_success)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (station_id, start_at, end_at, url, checksum, last_success)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (station_id, start_at, end_at) DO UPDATE SET
-                    url=excluded.url, archive_path=excluded.archive_path,
+                    url=excluded.url,
                     checksum=excluded.checksum, last_success=excluded.last_success
-            """, [sid, start, end, chunk["url"], str(archive), checksum, success])
+            """, [sid, start, end, chunk["url"], checksum, success])
 
     def hourly_enabled_ids(self, river="gail"):
         get_river(river)

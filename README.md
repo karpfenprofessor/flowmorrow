@@ -60,7 +60,7 @@ must contain `river`, `ehyd_station_id`, `status`, `filename`, and `discharge_un
 only `extracted` entries with an exact active station match in the selected
 catchment are imported. Discover the catalogue first if necessary.
 
-Click **Import Hourly Data** to import all matching files for the current river,
+Click **Import Station Data** to import all matching files for the current river,
 regardless of checkbox selection. **Import log** lists successful, skipped and
 failed files. The station measurement columns are then queried from DuckDB.
 Hourly weather downloads are separate from this file import. Hourly charts are
@@ -83,9 +83,16 @@ the source path alongside the last successful import time.
 
 ### Download historical hourly weather
 
-In **Historical → Hourly**, check weather stations, choose an inclusive UTC date
-range, then click **Download Hourly Weather**. GeoSphere's `klima-v2-1h` catalogue
-is checked for the selected stations; requests are clipped to available coverage.
+In **Historical → Hourly**, the left panel's **Import Station Data** button imports
+local discharge files. In the right panel, click **Check for new Station Data**
+to fill missing weather hours for **all available hourly weather stations in the
+selected catchment**, regardless of checkbox selection. Each click checks from
+**1981-01-01 00:00:00 UTC** through the current UTC hour, even if saved readings
+begin later. Checkboxes still control hourly views, not this weather sync.
+Discharge data does not set this window and is still imported only from local files.
+GeoSphere's `klima-v2-1h` catalogue
+is checked for each station; requests are clipped to its available coverage.
+The log shows both the requested window and the effective available coverage.
 The first supported measurements are precipitation (`rr`, mm) and air temperature
 (`tl`, °C), with their quality flags. Stations without matching hourly coverage
 are reported in the download log. Hourly selections are independent of Daily
@@ -93,17 +100,31 @@ selections; shared stations reuse their stored measurements across rivers.
 
 Downloads run in the background, sharing the Daily sync/discovery guard. The log
 reports committed chunks and failures, including quota exhaustion. Retry the
-same range later to update corrections or continue after a failure. Each chunk
+download later to continue after a failure. Precipitation and temperature are checked
+independently: saved hours (including provider null values) are skipped, while
+missing history, internal gaps and new hours are requested oldest-first in bounded chunks.
+Valid empty responses are logged and skipped without blocking later chunks or gaps;
+they do not mark hours as filled or create successful chunk records,
+so those hours remain eligible for a later retry. Malformed responses and API failures
+are still reported as errors.
+Hours omitted by the provider remain eligible for retry; this action does not
+refresh corrections to already saved hours. Each chunk
 is committed atomically for all requested parameters; earlier committed chunks
 remain on later failure, and omitted timestamps never erase retained readings.
-Selecting an older range again also fetches retrospective provider corrections.
+Both panels provide collapsible logs.
 
 Weather is stored beside discharge in `hourly_series` and `hourly_observations`
 in the same DuckDB database. Original values and quality flags are retained
 without filtering; nulls remain missing, precipitation `-1` becomes zero, and
-precipitation `0` retains its trace-inclusive meaning. Raw response archives under
-`data/hourly/weather/raw/` are referenced by `hourly_weather_chunks` only after
-the file is in place. Series metadata records the dataset and parameter definitions.
+precipitation `0` retains its trace-inclusive meaning. Hourly weather sync writes
+only to DuckDB, without JSON archives or temporary download files. Chunk records
+retain request intervals, source URLs, checksums and successful-import timestamps;
+series metadata records the dataset and parameter definitions.
+On startup, existing hourly weather archive references are removed and generated
+JSON archives and staging files under `data/hourly/weather/raw/` are deleted.
+Cleanup is retried on later startups if a file cannot be removed.
+Stored readings, local discharge source files and other providers' archives are
+preserved; unrelated files and symlinks are not removed.
 
 **Weather timestamps are UTC** (`hourly_series.time_basis='UTC'`). GeoSphere
 hourly metadata and observation timestamps without an explicit offset are

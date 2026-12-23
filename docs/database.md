@@ -8,7 +8,7 @@ repeat between sections so each diagram can be read on its own.
 
 ## Rivers and measurements
 
-Catalogue, river membership, station selections and source measurements. Hourly weather chunks reference raw responses; weather times are UTC, while discharge imports retain unspecified wall-clock times.
+Catalogue, river membership, station selections and source measurements. Hourly weather readings and chunk provenance are stored only in DuckDB; weather times are UTC, while discharge imports retain unspecified wall-clock times.
 
 ```mermaid
 erDiagram
@@ -92,7 +92,6 @@ erDiagram
         TIMESTAMP start_at PK
         TIMESTAMP end_at PK
         VARCHAR url
-        VARCHAR archive_path
         VARCHAR checksum
         VARCHAR last_success
     }

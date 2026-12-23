@@ -25,15 +25,20 @@ def utc_timestamp(value):
 
 def parse_chunk(data, station_id, parameters, start, end):
     """Validate all parameters before publishing any part of a chunk."""
-    features = data.get("features", [])
-    if data.get("type") != "FeatureCollection" or len(features) != 1:
+    features = data.get("features")
+    timestamps = data.get("timestamps")
+    if (data.get("type") != "FeatureCollection" or not isinstance(features, list)
+            or not isinstance(timestamps, list)):
+        raise ValueError("Expected a weather FeatureCollection with timestamps")
+    # A fully empty collection is valid only with an explicitly empty time axis.
+    if not features and not timestamps:
+        return {}
+    if len(features) != 1:
         raise ValueError("Expected exactly one weather station")
     props = features[0]["properties"]
     if str(props["station"]) != station_id.split(":")[-1]:
         raise ValueError("Hourly weather station ID does not match request")
-    stamps = [utc_timestamp(value) for value in data["timestamps"]]
-    if not stamps:
-        raise ValueError("Weather response contains no timestamps")
+    stamps = [utc_timestamp(value) for value in timestamps]
     previous = None
     for stamp in stamps:
         if (stamp.minute or stamp.second or stamp.microsecond or not start <= stamp <= end
@@ -45,6 +50,8 @@ def parse_chunk(data, station_id, parameters, start, end):
         product = props["parameters"][code]
         flags = props["parameters"][code + "_flag"]["data"]
         values = product["data"]
+        if not isinstance(values, list) or not isinstance(flags, list):
+            raise ValueError("Expected weather value and flag arrays")
         if product["unit"] != metadata["unit"]:
             raise ValueError(f"Unexpected hourly weather unit for {code}")
         if len(values) != len(stamps) or len(flags) != len(stamps):
@@ -69,7 +76,8 @@ def parse_chunk(data, station_id, parameters, start, end):
                 "original_value": str(raw) if raw is not None else None,
                 "quality_flag": str(int(flag)) if flag is not None else None,
             })
-        result[code] = pd.DataFrame(rows)
+        result[code] = pd.DataFrame(
+            rows, columns=["observed_at", "value", "original_value", "quality_flag"])
     return result
 
 
@@ -82,7 +90,8 @@ class HourlyWeatherClient(GeosphereClient):
             self._metadata = metadata
         return self._metadata
 
-    def chunks(self, station_id, start, end):
+    def coverage(self, station_id, start, end):
+        """Return the available whole-hour window and supported parameters."""
         metadata = self.metadata()
         station = next((s for s in metadata["stations"]
                         if str(s["id"]) == station_id.split(":")[-1]), None)
@@ -106,6 +115,17 @@ class HourlyWeatherClient(GeosphereClient):
         end = end.replace(minute=0, second=0, microsecond=0)
         if start > end:
             raise ValueError("No hourly coverage in the requested UTC date range")
+        return start, end, parameters
+
+    def chunks(self, station_id, start, end, codes=None):
+        start, end, parameters = self.coverage(station_id, start, end)
+        if codes is not None:
+            parameters = {code: parameters[code] for code in codes}
+        if not parameters:
+            raise ValueError("No hourly weather parameters requested")
+        metadata = self.metadata()
+        station = next(s for s in metadata["stations"]
+                       if str(s["id"]) == station_id.split(":")[-1])
         hours = max(1, POINT_BUDGET // (2 * len(parameters)))
         while start <= end:
             stop = min(end, start + timedelta(hours=hours - 1))

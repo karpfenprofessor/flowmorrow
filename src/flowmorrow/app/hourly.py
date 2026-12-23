@@ -1,7 +1,6 @@
 """Hourly file import, saved measurement summaries, selections and map."""
 
 from uuid import uuid4
-from datetime import date, timedelta
 from threading import Lock
 
 from dash import Input, Output, State, dcc, html, no_update, set_props
@@ -43,33 +42,30 @@ def layout(map_builder=station_map):
                 "later files. Failed files keep their previous stored data. Daily measurements "
                 "and selections are unchanged. Table coverage is queried from the database.",
             ], className="reload-description"),
-            html.Button("Import Hourly Data", id="hourly-import-button", n_clicks=0,
-                        className="reload-button"),
+            html.Button("Import Station Data", id="hourly-import-button", n_clicks=0),
             html.Details([
                 html.Summary("Import log"),
-                html.Pre(id="hourly-import-log", children="", role="log",
+                html.Pre(id="hourly-import-log", children="", role="log", className="log-output",
                          **{"aria-live": "polite"}),
             ], className="log-panel"),
-        ], className="panel station-panel reload-panel"),
+        ], className="panel reload-panel"),
         html.Section([
-            html.H2("Historical Hourly Weather"),
-            html.P("Download precipitation and air temperature for the checked Hourly weather "
-                   "stations. Dates are inclusive UTC dates, clipped to available coverage. "
-                   "Corrections replace matching hours; omitted hours are retained. "
+            html.P("Download precipitation and air temperature for all available Hourly weather "
+                   "stations in this catchment, regardless of checkbox selection. "
+                   "Fill missing hours from 1981-01-01 00:00 UTC through the current UTC hour. "
+                   "Requests are clipped to available coverage; saved hours are skipped. "
+                   "Empty responses are logged without blocking later gaps and can be retried. "
                    "Weather timestamps are UTC; discharge file times have an unspecified "
                    "timezone and must not be aligned blindly.",
                    className="reload-description"),
-            dcc.DatePickerRange(
-                id="hourly-weather-dates",
-                start_date=(date.today() - timedelta(days=30)).isoformat(),
-                end_date=date.today().isoformat(),
-                display_format="YYYY-MM-DD",
-            ),
-            html.Button("Download Hourly Weather", id="hourly-weather-download", n_clicks=0,
-                        className="reload-button"),
+            html.Button("Check for new Station Data", id="hourly-weather-download", n_clicks=0),
             html.Div(id="hourly-weather-start-status", role="status"),
-            html.Pre(id="hourly-weather-log", role="log", **{"aria-live": "polite"}),
-        ], className="panel station-panel reload-panel"),
+            html.Details([
+                html.Summary("Sync log"),
+                html.Pre(id="hourly-weather-log", children="", role="log", className="log-output",
+                         **{"aria-live": "polite"}),
+            ], className="log-panel"),
+        ], className="panel reload-panel"),
         html.Section([
             html.H2("Water Stations in the Catchment Area"),
             html.P("Check stations to include them in hourly views. Hourly selections are saved "
@@ -88,7 +84,7 @@ def layout(map_builder=station_map):
                                  hourly=True),
         ], className="panel station-panel"),
         station_map_panel("hourly-station-map", map_builder, "panel station-panel"),
-    ], className="content-grid")
+    ], className="content-grid hourly-grid")
 
 
 def _table_outputs(stations):
@@ -111,19 +107,15 @@ def register_callbacks(app, database, map_builder=station_map, sync_manager=None
         Output("sync-poll", "disabled", allow_duplicate=True),
         Input("hourly-weather-download", "n_clicks"),
         State("river-selector", "value"),
-        State("hourly-weather-dates", "start_date"),
-        State("hourly-weather-dates", "end_date"),
         prevent_initial_call=True,
     )
-    def download_weather(clicks, river, start, end):
+    def download_weather(clicks, river):
         if not clicks:
             return (no_update,) * 3
         try:
-            if not start or not end:
-                return "Choose both UTC dates.", no_update, no_update
-            if not downloader.start(river, start, end):
+            if not downloader.start(river):
                 return "Wait for the current discovery or download to finish.", no_update, no_update
-            return "Hourly weather download started.", False, False
+            return "", False, False
         except Exception as exc:
             return f"Could not start hourly weather download: {exc}", no_update, no_update
 
@@ -146,7 +138,7 @@ def register_callbacks(app, database, map_builder=station_map, sync_manager=None
         Input("hourly-import-button", "n_clicks"),
         State("river-selector", "value"), prevent_initial_call=True,
         running=[(Output("hourly-import-button", "disabled"), True, False),
-                 (Output("hourly-import-button", "children"), "Importing…", "Import Hourly Data")],
+                 (Output("hourly-import-button", "children"), "Importing…", "Import Station Data")],
     )
     def import_files(clicks, river):
         if clicks:

@@ -39,7 +39,7 @@ SECTIONS = (
     Section(
         "Rivers and measurements",
         "Catalogue, river membership, station selections and source measurements. "
-        "Hourly weather chunks reference raw responses; weather times are UTC, "
+        "Hourly weather readings and chunk provenance are stored only in DuckDB; weather times are UTC, "
         "while discharge imports retain unspecified wall-clock times.",
         ("rivers", "river_stations", "hourly_station_selections", "stations", "series",
          "observations", "hourly_series", "hourly_observations", "hourly_weather_chunks"),

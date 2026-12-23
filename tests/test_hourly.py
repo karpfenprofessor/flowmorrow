@@ -2,10 +2,12 @@
 
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from dash import no_update
+from dash import html, no_update
 
 from flowmorrow.app import create_app
+from flowmorrow.app.hourly import layout as hourly_layout
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
 from test_app import find
@@ -119,6 +121,51 @@ class HourlyAppTests(unittest.TestCase):
     def save_water(self, selected, table_rows, river="gail"):
         return callback(self.app, "hourly-selection-status.children")(
             selected, river, table_rows)
+
+    def test_action_panels_use_daily_buttons_and_matching_collapsible_logs(self):
+        layout = hourly_layout()
+        self.assertIn("hourly-grid", layout.className.split())
+        panels = [child for child in layout.children if isinstance(child, html.Section)]
+        import_panel, weather_panel, stations_panel, map_panel = panels
+        for panel, button_id, label, log_id, summary in (
+            (import_panel, "hourly-import-button", "Import Station Data",
+             "hourly-import-log", "Import log"),
+            (weather_panel, "hourly-weather-download", "Check for new Station Data",
+             "hourly-weather-log", "Sync log"),
+        ):
+            self.assertNotIn("station-panel", panel.className.split())
+            button = find(panel, button_id)
+            self.assertEqual(button.children, label)
+            self.assertEqual(getattr(button, "className", None),
+                             getattr(find(self.app.layout, "sync-button"), "className", None))
+            details = next(child for child in panel.children if isinstance(child, html.Details))
+            self.assertEqual(details.className, "log-panel")
+            self.assertFalse(getattr(details, "open", False))
+            self.assertEqual(details.children[0].children, summary)
+            log = find(details, log_id)
+            self.assertEqual(log.className, "log-output")
+            self.assertEqual(log.role, "log")
+            self.assertEqual(log.to_plotly_json()["props"]["aria-live"], "polite")
+        self.assertIn("station-panel", stations_panel.className.split())
+        self.assertIn("station-panel", map_panel.className.split())
+        self.assertFalse(any(isinstance(child, html.H2) for child in weather_panel.children))
+        self.assertIsNone(find(weather_panel, "hourly-weather-dates"))
+
+    def test_weather_sync_calculates_dates_in_worker_not_page_state(self):
+        entry = next(value for value in self.app.callback_map.values()
+                     if any(item["id"] == "hourly-weather-download" for item in value["inputs"]))
+        self.assertEqual(entry["state"], [
+            {"id": "river-selector", "property": "value"},
+        ])
+        with patch.object(self.app.flowmorrow_hourly_weather, "start", return_value=True) as start:
+            result = entry["callback"].__wrapped__(1, "gail")
+        start.assert_called_once_with("gail")
+        self.assertEqual(result, ("", False, False))
+        import_entry = next(value for value in self.app._callback_list
+                            if any(item["id"] == "hourly-import-button"
+                                   for item in value["inputs"]))
+        self.assertEqual(import_entry["running"]["runningOff"]["hourly-import-button.children"],
+                         "Import Station Data")
 
     def test_tables_copy_daily_styles_without_showing_daily_measurements(self):
         water_daily = find(self.app.layout, "sync-stations-table")

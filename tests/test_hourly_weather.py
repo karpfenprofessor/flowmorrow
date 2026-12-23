@@ -1,6 +1,7 @@
 """Offline hourly weather provider, persistence, worker and UI regressions."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta
 import json
 import math
 from pathlib import Path
@@ -12,7 +13,7 @@ from unittest.mock import patch
 import httpx
 
 from flowmorrow.app import create_app
-from flowmorrow.hourly_weather import HourlyWeatherDownloader
+from flowmorrow.hourly_weather import EARLIEST_HOUR, HourlyWeatherDownloader
 from flowmorrow.providers.hourly_weather import (
     BASE, DATASET, HourlyWeatherClient, parse_chunk, utc_timestamp,
 )
@@ -91,6 +92,38 @@ class HourlyProviderTests(unittest.TestCase):
             mutate(data)
             with self.subTest(mutation=mutate), self.assertRaises((ValueError, KeyError)):
                 chunk(data)
+
+    def test_empty_responses_are_valid_only_when_their_structure_is_valid(self):
+        empty = response()
+        empty["timestamps"] = []
+        for product in empty["features"][0]["properties"]["parameters"].values():
+            product["data"] = []
+        values = parse_chunk(empty, "geosphere:9", PARAMETERS, START, END)
+        self.assertEqual(set(values), {"rr", "tl"})
+        self.assertTrue(all(frame.empty for frame in values.values()))
+        self.assertEqual(parse_chunk(
+            {"type": "FeatureCollection", "features": [], "timestamps": []},
+            "geosphere:9", PARAMETERS, START, END), {})
+        mutations = [
+            lambda d: d.pop("timestamps"),
+            lambda d: d.update(timestamps=None),
+            lambda d: d.update(timestamps=""),
+            lambda d: d.update(features=None),
+            lambda d: d["features"][0]["properties"].update(station=10),
+            lambda d: d["features"][0]["properties"]["parameters"]["rr"].update(unit="K"),
+            lambda d: d["features"][0]["properties"]["parameters"]["rr"].update(data=[1]),
+            lambda d: d["features"][0]["properties"]["parameters"]["rr"].update(data=None),
+            lambda d: d["features"][0]["properties"]["parameters"].pop("tl_flag"),
+        ]
+        for mutate in mutations:
+            data = deepcopy(empty)
+            mutate(data)
+            with self.subTest(mutation=mutate), self.assertRaises((ValueError, KeyError)):
+                parse_chunk(data, "geosphere:9", PARAMETERS, START, END)
+        with self.assertRaises(ValueError):
+            parse_chunk({"type": "FeatureCollection", "features": [],
+                         "timestamps": [START.isoformat()]},
+                        "geosphere:9", PARAMETERS, START, END)
 
     def test_unqualified_observations_and_explicit_offsets_use_utc(self):
         for stamps in (
@@ -181,6 +214,21 @@ class HourlyProviderTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "request limit"):
                 client.get(BASE)
 
+    def test_request_can_target_only_missing_parameter(self):
+        client = HourlyWeatherClient()
+        self.addCleanup(client.close)
+
+        def get(url, **kwargs):
+            if url.endswith("/metadata"):
+                return httpx.Response(200, json=deepcopy(METADATA))
+            self.assertEqual(kwargs["params"]["parameters"], "tl,tl_flag")
+            return httpx.Response(200, json=response(),
+                                  request=httpx.Request("GET", url, params=kwargs["params"]))
+
+        with patch.object(client, "get", side_effect=get):
+            downloaded = list(client.chunks("geosphere:9", START, END, codes=["tl"]))
+        self.assertEqual(set(downloaded[0]["values"]), {"tl"})
+
 
 class HourlyWeatherStorageTests(unittest.TestCase):
     def setUp(self):
@@ -194,16 +242,18 @@ class HourlyWeatherStorageTests(unittest.TestCase):
         self.guard = Lock()
         self.worker = HourlyWeatherDownloader(self.db, self.guard)
 
-    def test_publication_corrections_omissions_archives_scope_and_restart(self):
+    def test_database_only_publication_corrections_omissions_scope_and_restart(self):
         self.worker._publish(chunk())
         series = self.db.query("SELECT * FROM hourly_series ORDER BY parameter")
         self.assertEqual(len(series), 2)
         self.assertTrue(all(s["time_basis"] == "UTC" for s in series))
         readings = self.db.query("SELECT * FROM hourly_observations ORDER BY series_id, observed_at")
         self.assertEqual(len(readings), 4)
-        archives = self.db.query("SELECT * FROM hourly_weather_chunks")
-        self.assertTrue(Path(archives[0]["archive_path"]).is_file())
-        self.assertEqual(Path(archives[0]["archive_path"]).read_bytes(), chunk()["body"])
+        chunks = self.db.query("SELECT * FROM hourly_weather_chunks")
+        self.assertNotIn("archive_path", chunks[0])
+        self.assertEqual(chunks[0]["url"], BASE)
+        self.assertEqual(len(chunks[0]["checksum"]), 64)
+        self.assertFalse((Path(self.temp.name) / "hourly").exists())
         changed = response()
         changed["timestamps"] = changed["timestamps"][:1]
         for value in changed["features"][0]["properties"]["parameters"].values():
@@ -216,7 +266,7 @@ class HourlyWeatherStorageTests(unittest.TestCase):
         self.assertEqual(self.db.query(
             "SELECT value FROM hourly_observations WHERE series_id LIKE '%:rr' "
             "ORDER BY observed_at"), [{"value": 3}, {"value": None}])
-        self.assertFalse(Path(archives[0]["archive_path"]).exists())
+        self.assertFalse((Path(self.temp.name) / "hourly").exists())
         self.assertEqual(self.db.query("SELECT * FROM observations"), [])
         self.assertEqual(self.db.enabled_ids(), [])
         self.db.apply_hourly_selection([], "gail", kind="weather")
@@ -228,7 +278,7 @@ class HourlyWeatherStorageTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.assertEqual(len(self.db.query("SELECT * FROM hourly_observations")), 4)
 
-    def test_database_failure_keeps_previous_chunk_and_archive(self):
+    def test_database_failure_keeps_previous_chunk_and_readings_without_files(self):
         self.worker._publish(chunk())
         old_series = self.db.query("SELECT * FROM hourly_series ORDER BY id")
         old_values = self.db.query("SELECT * FROM hourly_observations ORDER BY series_id, observed_at")
@@ -242,12 +292,14 @@ class HourlyWeatherStorageTests(unittest.TestCase):
         self.assertEqual(self.db.query(
             "SELECT * FROM hourly_observations ORDER BY series_id, observed_at"), old_values)
         self.assertEqual(self.db.query("SELECT * FROM hourly_weather_chunks"), old_chunks)
-        self.assertEqual(list((Path(self.temp.name) / "hourly/weather/raw").glob("*")),
-                         [Path(old_chunks[0]["archive_path"])])
+        self.assertFalse((Path(self.temp.name) / "hourly").exists())
 
-    def test_worker_guard_selection_partial_failure_and_ui(self):
+    def test_worker_guard_partial_failure_empty_catchment_and_ui(self):
         class FakeClient:
-            def chunks(self, sid, start, end):
+            def coverage(self, sid, start, end):
+                return START, END, PARAMETERS
+
+            def chunks(self, sid, start, end, codes=None):
                 assert sid == "geosphere:9"
                 yield chunk()
                 raise RuntimeError("quota exhausted")
@@ -257,19 +309,19 @@ class HourlyWeatherStorageTests(unittest.TestCase):
 
         self.worker.client_factory = FakeClient
         self.guard.acquire()
-        self.assertFalse(self.worker.start("gail", "2023-01-01", "2023-01-01", False))
+        self.assertFalse(self.worker.start("gail", background=False))
         self.guard.release()
-        self.assertTrue(self.worker.start("gail", "2023-01-01", "2023-01-01", False))
+        self.assertTrue(self.worker.start("gail", background=False))
         state = self.worker.state()
         self.assertFalse(state["busy"])
         self.assertFalse(self.guard.locked())
         self.assertIn("failed after 1 committed", state["log"])
         self.assertEqual(len(self.db.query("SELECT * FROM hourly_observations")), 4)
-        self.worker.start("isel", "2023-01-01", "2023-01-01", False)
-        self.assertIn("Select hourly weather", self.worker.state()["log"])
-        for start, end in [("2023-01-02", "2023-01-01"), ("bad", "2023-01-01")]:
-            with self.assertRaises(ValueError):
-                self.worker.start("gail", start, end, False)
+        with patch.object(self.db, "hourly_stations", return_value=[]):
+            self.worker.start("isel", background=False)
+        self.assertIn("No available hourly weather", self.worker.state()["log"])
+        with self.assertRaises(ValueError):
+            self.worker.start("unknown", background=False)
 
         manager = SyncManager(self.db)
         app = create_app(self.db, manager)
@@ -282,26 +334,221 @@ class HourlyWeatherStorageTests(unittest.TestCase):
         rows = callback(app, "hourly-water-stations-table.data")([], "gail", None, state)
         self.assertIn("precipitation (hourly)", rows[3][0]["measurements"])
         start = callback(app, "hourly-weather-start-status.children")
-        self.assertIn("Choose both", start(1, "gail", None, None)[0])
         with patch.object(app.flowmorrow_hourly_weather, "start", return_value=True) as launch:
-            self.assertEqual(start(1, "gail", "2023-01-01", "2023-01-01")[1:],
+            self.assertEqual(start(1, "gail")[1:],
                              (False, False))
-            launch.assert_called_once_with("gail", "2023-01-01", "2023-01-01")
+            launch.assert_called_once_with("gail")
         manager.guard.acquire()
         try:
-            self.assertIn("Wait", start(1, "gail", "2023-01-01", "2023-01-01")[0])
+            self.assertIn("Wait", start(1, "gail")[0])
         finally:
             manager.guard.release()
 
-    def test_archive_staging_failure_never_commits_a_reference(self):
+    def test_missing_ranges_include_history_internal_gaps_and_tail_but_not_nulls(self):
         self.worker._publish(chunk())
-        old = self.db.query("SELECT * FROM hourly_weather_chunks")
-        with patch("flowmorrow.hourly_weather.os.replace", side_effect=OSError("disk full")):
-            with self.assertRaisesRegex(OSError, "disk full"):
-                self.worker._publish(chunk())
-        self.assertEqual(self.db.query("SELECT * FROM hourly_weather_chunks"), old)
-        self.assertTrue(Path(old[0]["archive_path"]).is_file())
-        self.assertEqual(list((Path(self.temp.name) / "hourly/weather/raw").glob("*.tmp")), [])
+        first, last = START - timedelta(hours=1), START + timedelta(hours=3)
+        gaps = self.db.missing_hourly_weather_ranges("geosphere:9", "rr", first, last)
+        expected = [first, START + timedelta(hours=1), last]
+        self.assertEqual(gaps, [
+            {"first_hour": stamp.replace(tzinfo=None), "last_hour": stamp.replace(tzinfo=None)}
+            for stamp in expected
+        ])
+        self.assertEqual(self.db.missing_hourly_weather_ranges(
+            "geosphere:10", "rr", first, last),
+            [{"first_hour": first.replace(tzinfo=None), "last_hour": last.replace(tzinfo=None)}])
+        self.assertEqual(self.db.missing_hourly_weather_ranges(
+            "geosphere:9", "rr", START, START), [])
+
+    def test_automatic_window_always_starts_in_1981_and_includes_unchecked_stations(self):
+        now = utc_timestamp("2026-03-04T12:34:56Z")
+        self.db.save_stations([station("1"), weather_station(9), weather_station(10)], "gail")
+        self.db.save_stations([weather_station(9), weather_station(11)], "isel")
+        self.db.apply_hourly_selection(["geosphere:9"], "gail", kind="weather")
+        self.db.execute("""
+            INSERT INTO hourly_series (id, station_id, parameter, time_basis) VALUES
+                ('water', '1', 'discharge', 'unspecified wall-clock'),
+                ('other-river', 'geosphere:11', 'air_temperature', 'UTC'),
+                ('unchecked', 'geosphere:10', 'air_temperature', 'UTC')
+        """)
+        self.db.execute("""
+            INSERT INTO hourly_observations (series_id, observed_at, value) VALUES
+                ('water', '1950-01-01', 1), ('other-river', '1960-01-01', 1)
+        """)
+        with patch("flowmorrow.hourly_weather.datetime", wraps=datetime) as clock, patch.object(
+            self.worker, "_run"
+        ) as run:
+            clock.now.return_value = now
+            for saved in (None, "2020-01-01", "1970-01-01"):
+                if saved:
+                    self.db.execute("DELETE FROM hourly_observations WHERE series_id='unchecked'")
+                    self.db.execute("INSERT INTO hourly_observations "
+                                    "(series_id, observed_at, value) VALUES ('unchecked', ?, 1)",
+                                    [saved])
+                self.worker.start("gail", background=False)
+                self.assertEqual(run.call_args.args[1:],
+                                 (EARLIEST_HOUR, now.replace(minute=0, second=0, microsecond=0)))
+                self.assertEqual({s["id"] for s in run.call_args.args[0]},
+                                 {"geosphere:9", "geosphere:10"})
+                # The mocked runner does not execute its normal finally block.
+                self.guard.release()
+
+    def test_empty_chunks_continue_through_all_gaps_and_are_retried_without_archiving(self):
+        saved = response()
+        saved["timestamps"] = [(START + timedelta(hours=h)).isoformat() for h in (2, 4)]
+        self.worker._publish(chunk(saved))
+        # All stations must sync even with no checked stations.
+        self.db.apply_hourly_selection([], "gail", kind="weather")
+        metadata = deepcopy(METADATA)
+        last = START + timedelta(hours=6)
+        metadata["end_time"] = metadata["stations"][0]["valid_to"] = last.isoformat()
+        calls = []
+
+        def get(url, **kwargs):
+            if url.endswith("/metadata"):
+                return httpx.Response(200, json=metadata)
+            params = kwargs["params"]
+            stamp = utc_timestamp(params["start"])
+            self.assertEqual(params["end"], params["start"])
+            calls.append(stamp)
+            if stamp == START:
+                data = {"type": "FeatureCollection", "features": [], "timestamps": []}
+            else:
+                data = response()
+                data["timestamps"] = [] if stamp == START + timedelta(hours=3) else [stamp.isoformat()]
+                for product in data["features"][0]["properties"]["parameters"].values():
+                    product["data"] = [] if not data["timestamps"] else product["data"][:1]
+            return httpx.Response(200, json=data,
+                                  request=httpx.Request("GET", url, params=params))
+
+        self.worker.client_factory = HourlyWeatherClient
+        with patch.object(HourlyWeatherClient, "get", side_effect=get), patch(
+            "flowmorrow.providers.hourly_weather.POINT_BUDGET", 4
+        ):
+            self.worker.start("gail", background=False)
+            self.assertEqual(calls, [START + timedelta(hours=h) for h in (0, 1, 3, 5, 6)])
+            state = self.worker.state()
+            self.assertEqual(state["log"].count("empty response for"), 2)
+            self.assertIn("left eligible for retry; continuing", state["log"])
+            self.assertIn(f"available coverage {START.isoformat()} to {last.isoformat()}", state["log"])
+            self.assertIn("completed 3 chunk(s)", state["log"])
+            self.assertNotIn("failed", state["log"])
+            snapshots = self.db.query("SELECT * FROM hourly_weather_chunks ORDER BY start_at")
+            self.assertEqual(len(snapshots), 4)  # Original import plus three nonempty chunks.
+            self.assertFalse((Path(self.temp.name) / "hourly").exists())
+            calls.clear()
+            self.worker.start("gail", background=False)
+            self.assertEqual(calls, [START, START + timedelta(hours=3)])
+            self.assertEqual(self.db.query(
+                "SELECT * FROM hourly_weather_chunks ORDER BY start_at"), snapshots)
+            self.assertFalse((Path(self.temp.name) / "hourly").exists())
+        self.assertFalse(self.guard.locked())
+        self.assertEqual(len(self.db.query("SELECT * FROM hourly_observations")), 10)
+        self.assertEqual(self.db.hourly_enabled_ids("gail"), [])
+
+    def test_gap_sync_is_parameter_specific_retryable_and_preserves_saved_values(self):
+        self.worker._publish(chunk())
+        self.db.execute("DELETE FROM hourly_observations WHERE series_id LIKE '%:tl' "
+                        "AND observed_at=?", [START.replace(tzinfo=None)])
+        calls = []
+
+        class FakeClient:
+            def coverage(self, sid, start, end):
+                return START, START + timedelta(hours=2), PARAMETERS
+
+            def chunks(self, sid, start, end, codes=None):
+                calls.append((start, end, codes))
+                data = response()
+                data["timestamps"] = [start.isoformat()]
+                for product in data["features"][0]["properties"]["parameters"].values():
+                    product["data"] = [99]
+                downloaded = chunk(data)
+                downloaded["start"], downloaded["end"] = start, end
+                downloaded["values"] = {code: downloaded["values"][code] for code in codes}
+                yield downloaded
+
+            def close(self):
+                pass
+
+        self.worker.client_factory = FakeClient
+        self.worker.start("gail", background=False)
+        self.assertEqual(calls, [
+            (START, START + timedelta(hours=1), ["tl"]),
+            (START + timedelta(hours=1), START + timedelta(hours=1), ["rr"]),
+        ])
+        # The response omitted hour 1 for temperature: retry only that missing hour.
+        calls.clear()
+        self.worker.start("gail", background=False)
+        self.assertEqual(calls, [(START + timedelta(hours=1), START + timedelta(hours=1), ["tl"])])
+        calls.clear()
+        self.worker.start("gail", background=False)
+        self.assertEqual(calls, [])
+        self.assertIn("up to date", self.worker.state()["log"])
+        self.assertEqual(self.db.query(
+            "SELECT value FROM hourly_observations WHERE series_id LIKE '%:rr' ORDER BY observed_at"),
+            [{"value": 0.0}, {"value": 99.0}, {"value": None}])
+
+    def test_sync_does_not_stage_files(self):
+        with patch.object(Path, "write_bytes", side_effect=AssertionError("No file writes")), patch(
+            "os.replace", side_effect=AssertionError("No file replacement")
+        ):
+            self.worker._publish(chunk())
+        self.assertEqual(len(self.db.query("SELECT * FROM hourly_observations")), 4)
+        self.assertFalse((Path(self.temp.name) / "hourly").exists())
+
+    def test_archive_migration_preserves_data_and_removes_only_generated_weather_files(self):
+        self.worker._publish(chunk())
+        old_values = self.db.query("SELECT * FROM hourly_observations ORDER BY series_id, observed_at")
+        old_series = self.db.query("SELECT * FROM hourly_series ORDER BY id")
+        old_chunks = self.db.query("SELECT * FROM hourly_weather_chunks")
+        raw = Path(self.temp.name) / "hourly/weather/raw"
+        raw.mkdir(parents=True)
+        generated = [raw / ("a" * 64 + ".json"), raw / ("b" * 64 + ".json"),
+                     raw / ("c" * 32 + ".tmp")]
+        for path in generated:
+            path.write_bytes(b"old weather archive")
+        discharge = Path(self.temp.name) / "hourly/extracted/station-discharge-hourly.csv"
+        discharge.parent.mkdir()
+        discharge.write_bytes(b"keep discharge")
+        daily = self.db.archives / ("d" * 64 + ".json")
+        daily.write_bytes(b"keep daily")
+        unrelated = raw / "notes.json"
+        unrelated.write_bytes(b"keep unrelated")
+        # A legacy path must never be treated as permission to delete outside raw/.
+        self.db.execute("ALTER TABLE hourly_weather_chunks ADD COLUMN archive_path VARCHAR")
+        self.db.execute("UPDATE hourly_weather_chunks SET archive_path=?", [str(discharge)])
+        self.db.close()
+        for _ in range(2):
+            self.db = Database(self.temp.name)
+            self.addCleanup(self.db.close)
+            self.assertEqual(self.db.query(
+                "SELECT * FROM hourly_observations ORDER BY series_id, observed_at"), old_values)
+            self.assertEqual(self.db.query("SELECT * FROM hourly_series ORDER BY id"), old_series)
+            self.assertEqual(self.db.query("SELECT * FROM hourly_weather_chunks"), old_chunks)
+            self.assertTrue(all(not path.exists() for path in generated))
+            self.assertEqual(discharge.read_bytes(), b"keep discharge")
+            self.assertEqual(daily.read_bytes(), b"keep daily")
+            self.assertEqual(unrelated.read_bytes(), b"keep unrelated")
+            self.db.close()
+
+    def test_cleanup_failure_keeps_readings_and_retries_after_restart(self):
+        self.worker._publish(chunk())
+        raw = Path(self.temp.name) / "hourly/weather/raw"
+        raw.mkdir(parents=True)
+        archive = raw / ("a" * 64 + ".json")
+        archive.write_bytes(b"old weather archive")
+        old_values = self.db.query("SELECT * FROM hourly_observations ORDER BY series_id, observed_at")
+        self.db.close()
+        with patch.object(Path, "unlink", side_effect=PermissionError("file in use")):
+            with self.assertWarnsRegex(UserWarning, "will retry on next startup"):
+                self.db = Database(self.temp.name)
+        self.addCleanup(self.db.close)
+        self.assertTrue(archive.exists())
+        self.assertEqual(self.db.query(
+            "SELECT * FROM hourly_observations ORDER BY series_id, observed_at"), old_values)
+        self.db.close()
+        self.db = Database(self.temp.name)
+        self.addCleanup(self.db.close)
+        self.assertFalse(archive.exists())
 
     def test_additive_migration_preserves_existing_discharge(self):
         # Reconstruct the prior schema after creating representative discharge data.
