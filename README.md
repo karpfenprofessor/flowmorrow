@@ -150,6 +150,21 @@ retained without automatic quality filtering. The `-1` no-rain/no-snow code
 becomes zero; missing values remain gaps. Precipitation `0` means less than
 0.1 mm, which can include trace precipitation.
 
+## Drainage configuration
+
+`src/flowmorrow/drainage.py` contains manually curated, catchment-specific
+next-downstream gauge links keyed by eHYD/HZB station IDs. Read them with
+`get_drainage("gail")`. The Gail main stem is Maria Luggau-Moos → Mauthen →
+Rattendorf → Nötsch → Federaun. Thörl on the Gailitz also points to Federaun:
+its tributary joins below Nötsch, rather than flowing through that gauge.
+
+A `None` target marks the terminal **configured gauge**, not the physical
+catchment outlet. An absent station means unmapped connectivity; Isel is not
+mapped yet. Faak-Poglitsch and Presseggen-See are intentionally omitted.
+These links are metadata for future training, not travel times or instructions
+to sum discharge. They do not currently alter the UI, station selections,
+preparation or stored measurements.
+
 ## Prepare and chart daily or hourly data
 
 Open **Model → Preparation** and choose **Daily / Hourly** with the toggle.
