@@ -27,7 +27,7 @@ class WeatherDiscoveryTests(unittest.TestCase):
                          ["geosphere:1", "geosphere:2", "geosphere:3", "geosphere:6"])
         self.assertFalse(result[1]["metadata"]["is_active"])
         self.assertNotIn("is_active", result[2]["metadata"])
-        self.assertTrue(all(not s["closed"] for s in result))
+        self.assertTrue(all("closed" not in s for s in result))
         self.assertEqual(client.unavailable_station_ids, [])
         get.assert_called_once_with(BASE + "/metadata")
         self.assertFalse(hasattr(client, "series"))

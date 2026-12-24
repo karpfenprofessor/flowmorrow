@@ -75,7 +75,6 @@ def retire_measurements(database):
                                "WHERE table_schema='main' AND table_name=?", [table]).fetchone():
                     con.execute(f"DELETE FROM {table}")
             con.execute("ALTER TABLE river_stations DROP COLUMN IF EXISTS sync_enabled")
-            con.execute("UPDATE stations SET status='discovered'")
             con.execute("INSERT INTO app_migrations (id) VALUES (?)", [MIGRATION])
     for row in database.query("SELECT relative_path FROM legacy_cleanup_files"):
         relative = Path(row["relative_path"])

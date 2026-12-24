@@ -28,6 +28,7 @@ class LegacyCleanupTests(unittest.TestCase):
         """Simulate an existing pre-retirement installation, including orphan archives."""
         self.db.execute("DELETE FROM app_migrations")
         self.db.execute("ALTER TABLE river_stations ADD COLUMN sync_enabled BOOLEAN DEFAULT false")
+        self.db.execute("ALTER TABLE hourly_series ADD COLUMN source_path VARCHAR")
         self.db.save_stations([station(), weather_station()])
         self.db.apply_selection(["1", "geosphere:1"])
         self.db.save_stations([station()], "isel")
@@ -111,9 +112,6 @@ class LegacyCleanupTests(unittest.TestCase):
         self.assertNotIn("sync_enabled", [c["name"] for c in columns])
         for table, rows in before.items():
             after = snapshot(table)
-            if table == "stations":
-                for row in rows:
-                    row["status"] = "discovered"
             self.assertEqual(rows, after, table)
         for relative in generated:
             self.assertFalse((self.directory / relative).exists(), relative)

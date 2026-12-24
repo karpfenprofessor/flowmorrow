@@ -68,7 +68,7 @@ class DiscoveryManager:
             stations = client.discover(river)
             db.save_stations(stations, river, kinds=getattr(client, "discovered_kinds", None),
                              unavailable_ids=getattr(client, "unavailable_station_ids", ()))
-            active = [s for s in stations if not s.get("closed") and s.get("catalog_available", True)]
+            active = [s for s in stations if s.get("catalog_available", True)]
             errors = list(getattr(client, "discovery_errors", []))
             for error in errors:
                 db.log_discovery(run_id, error + "; previous memberships and selections retained.")

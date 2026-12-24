@@ -26,7 +26,7 @@ class ForecastTests(unittest.TestCase):
         self.db = Database(directory.name)
         self.addCleanup(self.db.close)
         self.stations = [
-            dict(id=name, name=name, lat=47, lon=13, closed=False, metadata={},
+            dict(id=name, name=name, lat=47, lon=13, metadata={},
                  watercourse="", kind="weather") for name in ("A", "B")
         ]
         for river in ("gail", "isel"):

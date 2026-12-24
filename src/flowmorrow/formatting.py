@@ -13,7 +13,7 @@ def station_status(station):
         if active is None:
             return "Unknown"
         return "Active" if active else "Inactive"
-    if metadata.get("aufgelassen") is not None or station.get("closed"):
+    if metadata.get("aufgelassen") is not None:
         return "Closed"
     return "Active"
 

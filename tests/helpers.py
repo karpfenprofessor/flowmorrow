@@ -3,13 +3,13 @@
 
 def station(sid="1"):
     return dict(id=sid, name=f"Station {sid}", watercourse="Tributary",
-                lon=13.0, lat=46.6, closed=False, metadata={})
+                lon=13.0, lat=46.6, metadata={})
 
 
 def weather_station(sid=1, **overrides):
     return dict(
         id=f"geosphere:{sid}", name=f"Weather {sid}", kind="weather", provider="geosphere",
-        watercourse="", lon=13.0, lat=46.6, closed=False,
+        watercourse="", lon=13.0, lat=46.6,
         metadata=dict(dict(id=sid, name=f"Weather {sid}", type="INDIVIDUAL", group_id=None,
                            altitude=1000, is_active=True, lon=13.0, lat=46.6), **overrides),
     )

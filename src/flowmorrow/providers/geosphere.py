@@ -59,7 +59,7 @@ class GeosphereClient(EhydClient):
             stations.append({
                 "id": f"geosphere:{s['id']}", "name": s["name"],
                 "watercourse": "", "lon": s["lon"], "lat": s["lat"],
-                "closed": False, "kind": "weather",
+                "kind": "weather",
                 "provider": "geosphere", "metadata": s,
             })
         return stations

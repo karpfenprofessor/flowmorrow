@@ -8,18 +8,10 @@ repeat between sections so each diagram can be read on its own.
 
 ## Rivers and measurements
 
-Catalogue, river membership and one station selection per river. The existing hourly_station_selections table stores Catchment Area selections for Model and Forecast. Hourly source tables remain for a future LamaH importer; Daily sources and retired measurement sync tables have been dropped.
+Catalogue, river membership and one station selection per river. River configuration is defined in rivers.py, not duplicated in the database. The existing hourly_station_selections table stores Catchment Area selections for Model and Forecast. Hourly source tables remain for a future LamaH importer; Daily sources and retired measurement sync tables have been dropped.
 
 ```mermaid
 erDiagram
-    rivers {
-        VARCHAR id PK
-        VARCHAR label
-        VARCHAR basin_id
-        DOUBLE lon
-        DOUBLE lat
-        INTEGER zoom
-    }
     river_stations {
         VARCHAR river_id PK
         VARCHAR station_id PK
@@ -36,10 +28,7 @@ erDiagram
         VARCHAR watercourse
         DOUBLE lon
         DOUBLE lat
-        BOOLEAN closed
         VARCHAR metadata
-        VARCHAR discovered_at
-        VARCHAR status
         BOOLEAN catalog_available
         VARCHAR kind
         VARCHAR provider
@@ -49,10 +38,8 @@ erDiagram
         VARCHAR station_id
         VARCHAR parameter
         VARCHAR unit
-        VARCHAR source_path
         VARCHAR last_success
         VARCHAR time_basis
-        VARCHAR metadata
     }
     hourly_observations {
         VARCHAR series_id PK
@@ -64,9 +51,7 @@ erDiagram
         VARCHAR qcol
         VARCHAR quality_flag
     }
-    rivers ||--o{ river_stations : "river_id"
     stations ||--o{ river_stations : "station_id"
-    rivers ||--o{ hourly_station_selections : "river_id"
     stations ||--o{ hourly_station_selections : "station_id"
     stations ||--o{ hourly_series : "station_id"
     hourly_series ||--o{ hourly_observations : "series_id"
@@ -93,15 +78,6 @@ erDiagram
         VARCHAR created_at
         VARCHAR message
     }
-    rivers {
-        VARCHAR id PK
-        VARCHAR label
-        VARCHAR basin_id
-        DOUBLE lon
-        DOUBLE lat
-        INTEGER zoom
-    }
-    rivers ||--o{ discovery_runs : "river_id"
     discovery_runs ||--o{ discovery_events : "run_id"
 ```
 
@@ -181,16 +157,6 @@ erDiagram
         DOUBLE precipitation
         DOUBLE temperature
     }
-    rivers {
-        VARCHAR id PK
-        VARCHAR label
-        VARCHAR basin_id
-        DOUBLE lon
-        DOUBLE lat
-        INTEGER zoom
-    }
-    rivers ||--o{ prepared_datasets : "river_id"
-    rivers ||--o{ weather_forecast_runs : "river_id"
     prepared_datasets ||--o{ prepared_measurements : "river_id"
     prepared_measurements ||--o{ prepared_observations : "river_id, series_id"
     weather_forecast_runs ||--o{ weather_forecast_hours : "river_id"

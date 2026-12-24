@@ -20,7 +20,6 @@ class StationStatusTests(unittest.TestCase):
         cases = [
             (station(), "Active"),
             (closed, "Closed"),
-            (dict(station(), closed=True), "Closed"),
             (weather_station(), "Active"),
             (weather_station(2, is_active=False), "Inactive"),
             (unknown, "Unknown"),

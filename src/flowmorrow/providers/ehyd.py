@@ -112,7 +112,7 @@ class EhydClient:
                     "id": str(p["hzbnr"]), "name": p["name"],
                     "watercourse": p.get("gewaesser", ""),
                     # Provider closure status stays in metadata, not catalogue eligibility.
-                    "lon": lon, "lat": lat, "closed": False,
+                    "lon": lon, "lat": lat,
                     "metadata": p,
                 })
             offset += len(features)

@@ -57,7 +57,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual({s["id"] for s in self.db.catchment_stations()}, {"2", "geosphere:1"})
         self.assertEqual(self.db.query("SELECT status FROM discovery_runs"), [{"status": "partial"}])
 
-    def test_closed_stations_are_hidden_without_purging_data_or_manual_links(self):
+    def test_unavailable_stations_are_hidden_without_purging_data_or_manual_links(self):
         self.db.save_stations([station()])
         self.db.execute("UPDATE river_stations SET manual=true")
         self.db.execute("INSERT INTO hourly_series (id, station_id) VALUES ('q', '1')")
@@ -82,7 +82,7 @@ class DiscoveryTests(unittest.TestCase):
         del weather[1]["is_active"]
         self.db.save_stations([station(), weather_station()])
         self.db.apply_selection(["1", "geosphere:1"])
-        self.db.execute("UPDATE stations SET closed=true, catalog_available=false")
+        self.db.execute("UPDATE stations SET catalog_available=false")
         self.db.execute("""
             INSERT INTO discovery_runs
                 (id, started_at, status, river_id, catalog_version)
@@ -99,8 +99,8 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual({s["id"] for s in self.db.catchment_stations()},
                          {"1", "2", "geosphere:1", "geosphere:2"})
         self.assertEqual(self.db.selected_station_ids(), ["1", "geosphere:1"])
-        self.assertEqual(self.db.query("SELECT closed, catalog_available FROM stations"),
-                         [{"closed": False, "catalog_available": True}] * 4)
+        self.assertEqual(self.db.query("SELECT catalog_available FROM stations"),
+                         [{"catalog_available": True}] * 4)
         self.assertEqual(self.db.query(
             "SELECT json_extract_string(metadata, '$.aufgelassen') AS flag FROM stations WHERE id='1'"
         ), [{"flag": "2020"}])

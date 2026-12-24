@@ -237,6 +237,13 @@ successful sync times are shown above the cards.
 
 `data/flowmorrow.duckdb` holds station catalogues, selections, discovery logs,
 prepared datasets and forecasts. See [the database diagram](docs/database.md).
+River configuration lives in `src/flowmorrow/rivers.py`, not a duplicate database
+table. Official station status comes from provider metadata; catalogue availability
+controls eligibility independently of whether a provider labels a station closed
+or inactive. Startup removes the retired `stations.closed`, `stations.status`,
+`stations.discovered_at`, `hourly_series.source_path` and `hourly_series.metadata`
+columns and the unused `rivers` table from existing databases. Stations excluded
+by the retired flag remain catalogue-unavailable until successful rediscovery.
 The hourly source tables remain for later adaptation to LamaH. Prepared tables
 have no frequency column and store one snapshot per river.
 

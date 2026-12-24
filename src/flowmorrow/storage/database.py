@@ -11,7 +11,7 @@ from uuid import uuid4
 import duckdb
 import pandas as pd
 
-from flowmorrow.rivers import RIVERS, get_river
+from flowmorrow.rivers import get_river
 from flowmorrow.preparation import common_range, step_count
 from flowmorrow.storage.legacy_cleanup import retire_measurements
 from flowmorrow.storage.model_cleanup import retire_models
@@ -31,12 +31,11 @@ class Database:
         self.connection.execute("""
             CREATE TABLE IF NOT EXISTS stations (
                 id VARCHAR PRIMARY KEY, name VARCHAR, watercourse VARCHAR,
-                lon DOUBLE, lat DOUBLE, closed BOOLEAN,
-                metadata VARCHAR, discovered_at VARCHAR, status VARCHAR
+                lon DOUBLE, lat DOUBLE, metadata VARCHAR
             );
             CREATE TABLE IF NOT EXISTS hourly_series (
                 id VARCHAR PRIMARY KEY, station_id VARCHAR, parameter VARCHAR,
-                unit VARCHAR, source_path VARCHAR,
+                unit VARCHAR,
                 last_success VARCHAR
             );
             CREATE TABLE IF NOT EXISTS hourly_observations (
@@ -58,7 +57,6 @@ class Database:
         self.connection.execute("""
             ALTER TABLE hourly_series ADD COLUMN IF NOT EXISTS time_basis VARCHAR
                 DEFAULT 'unspecified wall-clock';
-            ALTER TABLE hourly_series ADD COLUMN IF NOT EXISTS metadata VARCHAR;
             ALTER TABLE hourly_observations ADD COLUMN IF NOT EXISTS quality_flag VARCHAR;
         """)
         # Additive migration for databases created before user-controlled syncing.
@@ -86,6 +84,23 @@ class Database:
         retire_measurements(self)
         migrate_hourly_preparation(self)
         retire_models(self)
+        self._prune_retired_schema()
+
+    def _prune_retired_schema(self):
+        """Remove unused catalogue fields without changing existing visibility."""
+        columns = {row[1] for row in self.connection.execute("PRAGMA table_info('stations')").fetchall()}
+        if "closed" in columns:
+            # DuckDB cannot commit an UPDATE and DROP COLUMN on the same table
+            # together. Preserve eligibility first; a failed DDL step is safe
+            # to retry because the old flag remains and this update is idempotent.
+            with self.transaction() as con:
+                con.execute("UPDATE stations SET catalog_available=false WHERE closed IS NOT FALSE")
+        with self.transaction() as con:
+            for column in ("closed", "status", "discovered_at"):
+                con.execute(f"ALTER TABLE stations DROP COLUMN IF EXISTS {column}")
+            for column in ("source_path", "metadata"):
+                con.execute(f"ALTER TABLE hourly_series DROP COLUMN IF EXISTS {column}")
+            con.execute("DROP TABLE IF EXISTS rivers")
 
     @contextmanager
     def transaction(self):
@@ -102,10 +117,6 @@ class Database:
         """Upgrade legacy station memberships; Daily selections are retired."""
         with self.transaction() as con:
             con.execute("""
-                CREATE TABLE IF NOT EXISTS rivers (
-                    id VARCHAR PRIMARY KEY, label VARCHAR, basin_id VARCHAR,
-                    lon DOUBLE, lat DOUBLE, zoom INTEGER
-                );
                 CREATE TABLE IF NOT EXISTS river_stations (
                     river_id VARCHAR, station_id VARCHAR,
                     discovered BOOLEAN DEFAULT true, manual BOOLEAN DEFAULT false,
@@ -116,13 +127,6 @@ class Database:
                     PRIMARY KEY (river_id, station_id)
                 );
             """)
-            for river in RIVERS.values():
-                con.execute("""
-                    INSERT INTO rivers VALUES (?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET label=excluded.label,
-                        basin_id=excluded.basin_id, lon=excluded.lon,
-                        lat=excluded.lat, zoom=excluded.zoom
-                """, [river.id, river.label, river.basin_id, river.lon, river.lat, river.zoom])
             columns = {row[1] for row in con.execute("PRAGMA table_info('stations')").fetchall()}
             if "basin_id" in columns or "sync_enabled" in columns:
                 con.execute("""
@@ -158,10 +162,10 @@ class Database:
             for sid in unavailable_ids:
                 con.execute("UPDATE stations SET catalog_available=false WHERE id=?", [sid])
             for s in stations:
-                if s.get("closed") or not s.get("catalog_available", True):
+                if not s.get("catalog_available", True):
                     con.execute("UPDATE stations SET catalog_available=false WHERE id=?", [s["id"]])
             stations = [s for s in stations
-                        if not s.get("closed") and s.get("catalog_available", True)]
+                        if s.get("catalog_available", True)]
             # Reconcile membership, never global catalogue availability.
             scope = ""
             params = [river]
@@ -171,17 +175,17 @@ class Database:
             con.execute("UPDATE river_stations SET discovered=false WHERE river_id=?" + scope, params)
             for s in stations:
                 con.execute("""
-                    INSERT INTO stations (id, name, watercourse, lon, lat, closed,
-                        metadata, discovered_at, status, kind, provider)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'discovered', ?, ?)
+                    INSERT INTO stations (id, name, watercourse, lon, lat,
+                        metadata, kind, provider)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         name=excluded.name, watercourse=excluded.watercourse,
-                        lon=excluded.lon, lat=excluded.lat, closed=excluded.closed,
+                        lon=excluded.lon, lat=excluded.lat,
                         metadata=excluded.metadata,
-                        discovered_at=excluded.discovered_at, catalog_available=true,
+                        catalog_available=true,
                         kind=excluded.kind, provider=excluded.provider
                 """, [s["id"], s["name"], s["watercourse"], s["lon"], s["lat"],
-                      s["closed"], json.dumps(s["metadata"]), now(),
+                      json.dumps(s["metadata"]),
                       s.get("kind", "water"), s.get("provider", "ehyd")])
                 con.execute("""
                     INSERT INTO river_stations (river_id, station_id) VALUES (?, ?)
@@ -207,7 +211,7 @@ class Database:
             JOIN hourly_station_selections hs ON hs.station_id=s.station_id
             JOIN river_stations rs ON rs.river_id=hs.river_id AND rs.station_id=hs.station_id
             LEFT JOIN hourly_observations o ON o.series_id=s.id
-            WHERE hs.river_id=? AND t.catalog_available AND NOT t.closed
+            WHERE hs.river_id=? AND t.catalog_available
             GROUP BY s.id, s.station_id, s.parameter, s.unit, t.name, t.kind, s.time_basis
             ORDER BY t.name, s.station_id, s.parameter, s.id
         """, [river])
@@ -407,7 +411,7 @@ class Database:
             SELECT s.* FROM stations s JOIN river_stations rs ON rs.station_id=s.id
             JOIN hourly_station_selections hs
               ON hs.river_id=rs.river_id AND hs.station_id=s.id
-            WHERE rs.river_id=? AND s.catalog_available AND NOT s.closed ORDER BY s.id
+            WHERE rs.river_id=? AND s.catalog_available ORDER BY s.id
         """, [river])
 
     def replace_weather_forecast(self, river, run, rows):
@@ -445,7 +449,7 @@ class Database:
             JOIN river_stations rs ON rs.station_id=s.id
             LEFT JOIN hourly_station_selections hs
               ON hs.river_id=rs.river_id AND hs.station_id=s.id
-            WHERE rs.river_id=? AND s.catalog_available AND NOT s.closed
+            WHERE rs.river_id=? AND s.catalog_available
             ORDER BY s.watercourse, s.name
         """, [river])
         coverage = self.query("""
@@ -484,7 +488,7 @@ class Database:
             JOIN river_stations rs
               ON rs.river_id=hs.river_id AND rs.station_id=hs.station_id
             JOIN stations s ON s.id=hs.station_id
-            WHERE hs.river_id=? AND s.catalog_available AND NOT s.closed ORDER BY hs.station_id
+            WHERE hs.river_id=? AND s.catalog_available ORDER BY hs.station_id
         """, [river])]
 
     def apply_selection(self, station_ids, river="gail", kind=None):
@@ -509,7 +513,7 @@ class Database:
         stations = self.query("""
             SELECT s.id, s.kind, s.metadata FROM stations s
             JOIN river_stations rs ON rs.station_id=s.id
-            WHERE rs.river_id=? AND s.catalog_available AND NOT s.closed
+            WHERE rs.river_id=? AND s.catalog_available
         """, [river])
         known = {s["id"] for s in stations}
         if not selected <= known:

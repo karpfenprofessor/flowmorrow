@@ -38,17 +38,18 @@ class Relationship:
 SECTIONS = (
     Section(
         "Rivers and measurements",
-        "Catalogue, river membership and one station selection per river. The existing "
+        "Catalogue, river membership and one station selection per river. River configuration "
+        "is defined in rivers.py, not duplicated in the database. The existing "
         "hourly_station_selections table stores Catchment Area selections for Model and Forecast. "
         "Hourly source tables remain for a future LamaH importer; Daily sources and "
         "retired measurement sync tables have been dropped.",
-        ("rivers", "river_stations", "hourly_station_selections", "stations",
+        ("river_stations", "hourly_station_selections", "stations",
          "hourly_series", "hourly_observations"),
     ),
     Section(
         "Station discovery",
         "Station-only discovery runs and their progress logs, scoped by river.",
-        ("discovery_runs", "discovery_events", "rivers"),
+        ("discovery_runs", "discovery_events"),
     ),
     Section(
         "Application migrations",
@@ -63,23 +64,18 @@ SECTIONS = (
         "series columns are retained copies, not links to the live catalogue. Hourly weather fills "
         "record their method and donor station IDs while preserving original values and quality fields.",
         ("prepared_datasets", "prepared_measurements", "prepared_observations",
-         "weather_forecast_runs", "weather_forecast_hours", "rivers"),
+         "weather_forecast_runs", "weather_forecast_hours"),
     ),
 )
 
 # DuckDB does not declare foreign keys, so application-maintained relationships
 # are listed explicitly. Parent columns must match the parent's primary key.
 RELATIONSHIPS = (
-    Relationship("rivers", ("id",), "river_stations", ("river_id",)),
     Relationship("stations", ("id",), "river_stations", ("station_id",)),
-    Relationship("rivers", ("id",), "hourly_station_selections", ("river_id",)),
     Relationship("stations", ("id",), "hourly_station_selections", ("station_id",)),
     Relationship("stations", ("id",), "hourly_series", ("station_id",)),
     Relationship("hourly_series", ("id",), "hourly_observations", ("series_id",)),
-    Relationship("rivers", ("id",), "discovery_runs", ("river_id",)),
     Relationship("discovery_runs", ("id",), "discovery_events", ("run_id",)),
-    Relationship("rivers", ("id",), "prepared_datasets", ("river_id",)),
-    Relationship("rivers", ("id",), "weather_forecast_runs", ("river_id",)),
     Relationship("prepared_datasets", ("river_id",), "prepared_measurements", ("river_id",)),
     Relationship("prepared_measurements", ("river_id", "series_id"),
                   "prepared_observations", ("river_id", "series_id")),
