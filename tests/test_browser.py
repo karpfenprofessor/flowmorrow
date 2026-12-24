@@ -81,6 +81,7 @@ class BrowserTests(unittest.TestCase):
                             self.assertAlmostEqual(submenu.bounding_box()[dimension],
                                                    historical.bounding_box()[dimension], delta=1)
                         daily_tab = submenu.locator(".tab").filter(has_text="Daily")
+                        open_tab(page, daily_tab)
                         expect(daily_tab).to_have_class(re.compile(r"\bmodel-subtab--selected\b"))
                         expect(page.locator("#sync-stations-table")).to_be_visible()
                         hourly_tab = submenu.locator(".tab").filter(has_text="Hourly")
@@ -88,14 +89,16 @@ class BrowserTests(unittest.TestCase):
                         expect(hourly_tab).to_have_class(re.compile(r"\bmodel-subtab--selected\b"))
                         expect(page.locator("#hourly-water-stations-table")).to_be_visible()
                         expect(page.locator("#hourly-weather-stations-table")).to_be_visible()
-                        expect(page.locator("#hourly-station-map")).to_be_visible()
+                        expect(page.locator("#hourly-station-map")).to_have_count(0)
                         expect(page.locator("#sync-stations-table")).to_have_count(0)
                         expect(page.locator(".content-grid")).to_have_count(1)
                         catchment_tab = submenu.locator(".tab").filter(has_text="Catchment Area")
                         open_tab(page, catchment_tab)
                         expect(catchment_tab).to_have_class(
                             re.compile(r"\bmodel-subtab--selected\b"))
-                        expect(page.locator("#catchment-area-water-stations-table")).to_be_visible()
+                        expect(page.locator("#catchment-area-water-stations-table")).not_to_be_visible()
+                        expect(page.locator("#catchment-area-weather-stations-table")).not_to_be_visible()
+                        expect(page.locator("#catchment-area-station-map")).to_be_visible()
                         expect(page.locator("#hourly-water-stations-table")).to_have_count(0)
                         open_tab(page, daily_tab)
                         expect(page.locator("#sync-stations-table")).to_be_visible()
@@ -231,7 +234,7 @@ class BrowserTests(unittest.TestCase):
                         open_tab(page, page.get_by_text("Forecast", exact=True))
                         expect(submenu).not_to_be_visible()
                     open_tab(page, page.get_by_text("Historical Measurements", exact=True))
-                    expect(page.locator("#refresh-stations")).to_be_visible()
+                    expect(page.locator("#catchment-area-refresh-stations")).to_be_visible()
                     self.assertEqual(errors, [])
                     browser.close()
             finally:
@@ -403,15 +406,7 @@ class BrowserTests(unittest.TestCase):
                     expect(page.locator("#apply-selection")).to_have_count(0)
                     page.wait_for_function(
                         "() => document.querySelector('#discharge-chart .js-plotly-plot').data.length === 1")
-                    page.wait_for_function("""() => document.querySelector('#station-map .js-plotly-plot')
-                        .data.some(trace => trace.customdata.includes('1') &&
-                            trace.marker.color === '#0072B2' && trace.marker.symbol === 'circle')""")
-                    page.evaluate("""() => {
-                        const graph = document.querySelector('#station-map .js-plotly-plot');
-                        const curve = graph.data.findIndex(trace => trace.customdata.includes('1'));
-                        graph.emit('plotly_click', {points: [{customdata: '1', curveNumber: curve,
-                          pointNumber: graph.data[curve].customdata.indexOf('1'), lon: 13, lat: 46.6}]});
-                    }""")
+                    expect(page.locator("#station-map")).to_have_count(0)
                     expect(checkbox).to_be_checked()
                     checkbox.uncheck()
                     expect(page.locator("#sync-button")).to_be_disabled(timeout=10000)
@@ -567,13 +562,14 @@ class BrowserTests(unittest.TestCase):
                     hourly_one.check()
                     wait_for(lambda: db.hourly_enabled_ids("gail") == ["1"])
                     self.assertEqual(db.enabled_ids("gail"), [])
+                    choose_tab("Catchment Area")
                     page.wait_for_function("""() => {
-                        const graph = document.querySelector('#hourly-station-map .js-plotly-plot');
+                        const graph = document.querySelector('#catchment-area-station-map .js-plotly-plot');
                         return graph && graph.data.some(trace =>
                             trace.customdata.includes('1') && trace.marker.color === '#0072B2'
                             && trace.marker.size === 14)
                             && graph.data.some(trace => trace.customdata.includes('2')
-                                && trace.marker.color === '#9ca3af'
+                                && trace.marker.color === '#dc2626'
                                 && trace.marker.size === 10);
                     }""")
                     choose_tab("Daily")
@@ -581,10 +577,11 @@ class BrowserTests(unittest.TestCase):
                     step[0] = "daily check 2"
                     checkbox("sync", "2").check()
                     wait_for(lambda: db.enabled_ids("gail") == ["2"])
+                    choose_tab("Catchment Area")
                     page.wait_for_function("""() => {
-                        const graph = document.querySelector('#station-map .js-plotly-plot');
+                        const graph = document.querySelector('#catchment-area-station-map .js-plotly-plot');
                         return graph && graph.data.some(trace =>
-                            trace.customdata.includes('2') && trace.marker.color === '#0072B2');
+                            trace.customdata.includes('2') && trace.marker.color === '#dc2626');
                     }""")
                     choose_tab("Hourly")
                     expect(checkbox("hourly-water", "1")).to_be_checked()
@@ -596,17 +593,20 @@ class BrowserTests(unittest.TestCase):
                     step[0] = "hourly check 3"
                     hourly_three.check()
                     wait_for(lambda: db.hourly_enabled_ids("isel") == ["3"])
+                    choose_tab("Catchment Area")
                     page.wait_for_function("""() => {
-                        const graph = document.querySelector('#hourly-station-map .js-plotly-plot');
+                        const graph = document.querySelector('#catchment-area-station-map .js-plotly-plot');
                         return graph && graph.data.some(trace =>
                             trace.customdata.includes('3') && trace.marker.color === '#0072B2')
                             && graph.data.every(trace => !trace.customdata.includes('2'));
                     }""")
+                    choose_tab("Hourly")
                     select_river("Gail")
                     expect(checkbox("hourly-water", "1")).to_be_checked(timeout=20000)
                     expect(checkbox("hourly-water", "2")).not_to_be_checked()
+                    choose_tab("Catchment Area")
                     page.wait_for_function("""() => {
-                        const hourly = document.querySelector('#hourly-station-map .js-plotly-plot');
+                        const hourly = document.querySelector('#catchment-area-station-map .js-plotly-plot');
                         return hourly && hourly.data.some(trace =>
                             trace.customdata.includes('1') && trace.marker.color === '#0072B2')
                             && hourly.data.every(trace => !trace.customdata.includes('3'));

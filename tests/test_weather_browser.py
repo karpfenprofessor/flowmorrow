@@ -10,6 +10,7 @@ from flowmorrow.app import create_app
 from flowmorrow.app.views import UNSELECTED_MARKER_SIZE, station_map
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
+from test_browser import open_tab
 from test_weather import FakeWeatherClient
 
 
@@ -118,16 +119,19 @@ class WeatherBrowserTests(unittest.TestCase):
                     page.locator("#model-frequency-toggle").click()
                     expect(page.locator("#discovery-status")).to_contain_text(
                         "3 stations discovered", timeout=20000)
+                    open_tab(page, page.locator("#historical-tabs .tab").filter(
+                        has_text="Catchment Area"))
                     # Check actual rendering as well as Plotly's input data.
                     page.wait_for_function("""markerSize => {
-                        const graph = document.querySelector('#station-map .js-plotly-plot');
+                        const graph = document.querySelector('#catchment-area-station-map .js-plotly-plot');
                         const map = graph?._fullLayout?.map?._subplot?.map;
                         if (!map || !map.loaded()) return false;
                         return map.queryRenderedFeatures().filter(f => f.layer.type === 'circle')
                             .length === 3 && graph.data.every(t => t.marker.symbol === 'circle'
-                                && t.marker.color === '#9ca3af' && t.marker.size === markerSize);
+                                && t.marker.color === '#dc2626' && t.marker.size === markerSize);
                     }""", arg=UNSELECTED_MARKER_SIZE)
                     expect(page.get_by_role("list", name="Station map legend")).to_be_visible()
+                    open_tab(page, page.locator("#historical-tabs .tab").filter(has_text="Daily"))
                     water = page.locator("#sync-stations-table tr").filter(
                         has_text="Station 1").get_by_role("checkbox")
                     weather = page.locator("#weather-stations-table tr").filter(
@@ -135,11 +139,20 @@ class WeatherBrowserTests(unittest.TestCase):
                     expect(water).not_to_be_checked()
                     expect(weather).not_to_be_checked()
                     weather.check()
+                    # Wait for the saved selection before the shared table refresh can
+                    # replace the next checkbox edit.
+                    def wait_for_selection(expected):
+                        for _ in range(100):
+                            if db.enabled_ids() == expected:
+                                return
+                            page.wait_for_timeout(100)
+                        self.assertEqual(db.enabled_ids(), expected)
+
+                    wait_for_selection(["geosphere:1"])
                     expect(page.locator("#sync-button")).to_be_enabled(timeout=10000)
                     water.check()
                     expect(page.locator("#selection-status")).to_be_empty()
-                    page.wait_for_function("""() => document.querySelector('#station-map .js-plotly-plot')
-                        .data.filter(t => t.marker.size === 14).length === 2""")
+                    wait_for_selection(["1", "geosphere:1"])
                     self.assertEqual(db.enabled_ids(), ["1", "geosphere:1"])
                     page.locator("#sync-button").click()
                     expect(page.locator("#sync-status")).to_contain_text(
@@ -147,8 +160,7 @@ class WeatherBrowserTests(unittest.TestCase):
                     expect(page.locator("#weather-stations-table")).to_contain_text("2024-01-03")
                     water.uncheck()
                     expect(page.locator("#sync-button")).to_be_enabled(timeout=10000)
-                    page.wait_for_function("""() => document.querySelector('#station-map .js-plotly-plot')
-                        .data.filter(t => t.marker.size === 14).length === 1""")
+                    wait_for_selection(["geosphere:1"])
                     self.assertEqual(db.enabled_ids(), ["geosphere:1"])
                     field = page.locator("#parameter-selector input")
                     field.fill("Daily precipitation")

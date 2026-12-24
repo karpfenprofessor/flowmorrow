@@ -64,7 +64,7 @@ class CatchmentCacheTests(unittest.TestCase):
         self.assertEqual(load_boundary(self.temp.name, "gail"), previous)
         self.assertEqual(list((Path(self.temp.name) / "catchments").glob("*.tmp")), [])
 
-    def test_daily_and_hourly_callbacks_read_cache_even_without_stations(self):
+    def test_map_callbacks_read_cache_even_without_stations(self):
         from flowmorrow.app import create_app
         from flowmorrow.storage.database import Database
 
@@ -72,12 +72,12 @@ class CatchmentCacheTests(unittest.TestCase):
         self.addCleanup(db.close)
         app = create_app(db)
         save_boundary(self.temp.name, "gail", self.geometry, "test-source")
-        for key in ("station-map.figure", "hourly-station-map.figure"):
-            callback = app.callback_map[key]["callback"].__wrapped__
-            args = ([], [], "gail") if key == "station-map.figure" else ([], "gail")
-            figure = callback(*args)
-            layers = figure.layout.updatemenus[0].buttons[1].args[0]["map.layers"]
-            self.assertEqual(layers[0]["source"]["properties"]["basin_id"], "901870010")
-            args = ([], [], "isel") if key == "station-map.figure" else ([], "isel")
-            figure = callback(*args)
-            self.assertEqual(figure.layout.updatemenus[0].buttons[1].args[0]["map.layers"], [])
+        callback = app.callback_map["catchment-area-station-map.figure"]["callback"].__wrapped__
+        figure = callback([], "gail")
+        layers = figure.layout.updatemenus[0].buttons[1].args[0]["map.layers"]
+        self.assertEqual(layers[0]["source"]["properties"]["basin_id"], "901870010")
+        figure = callback([], "gail", relayout={"map.layers": layers})
+        self.assertEqual(figure.layout.updatemenus[0].active, 1)
+        self.assertEqual(len(figure.layout.map.layers), 2)
+        figure = callback([], "isel")
+        self.assertEqual(figure.layout.updatemenus[0].buttons[1].args[0]["map.layers"], [])

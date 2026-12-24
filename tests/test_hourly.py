@@ -126,7 +126,7 @@ class HourlyAppTests(unittest.TestCase):
         layout = hourly_layout()
         self.assertIn("hourly-grid", layout.className.split())
         panels = [child for child in layout.children if isinstance(child, html.Section)]
-        import_panel, weather_panel, stations_panel, map_panel = panels
+        import_panel, weather_panel, stations_panel = panels
         for panel, button_id, label, log_id, summary in (
             (import_panel, "hourly-import-button", "Import Station Data",
              "hourly-import-log", "Import log"),
@@ -147,7 +147,6 @@ class HourlyAppTests(unittest.TestCase):
             self.assertEqual(log.role, "log")
             self.assertEqual(log.to_plotly_json()["props"]["aria-live"], "polite")
         self.assertIn("station-panel", stations_panel.className.split())
-        self.assertIn("station-panel", map_panel.className.split())
         self.assertFalse(any(isinstance(child, html.H2) for child in weather_panel.children))
         self.assertIsNone(find(weather_panel, "hourly-weather-dates"))
 
@@ -219,19 +218,19 @@ class HourlyAppTests(unittest.TestCase):
 
     def test_map_shows_only_hourly_selection_and_tooltips_omit_measurements(self):
         self.db.execute("UPDATE stations SET status='synced'")
-        map_callback = self.app.callback_map["hourly-station-map.figure"]
+        map_callback = self.app.callback_map["catchment-area-station-map.figure"]
         self.assertEqual({value["id"] for value in map_callback["inputs"]}, {
-            "stations-data", "river-selector", "hourly-selection-status",
-            "hourly-weather-selection-status",
-            "sync-poll", "sync-request",
+            "stations-data", "river-selector", "catchment-area-water-selection-status",
+            "catchment-area-weather-selection-status",
+            "sync-poll", "sync-request", "historical-tabs",
         })
-        figure = callback(self.app, "hourly-station-map.figure")([], "gail")
+        figure = callback(self.app, "catchment-area-station-map.figure")([], "gail")
         traces = {tuple(trace.customdata): trace for trace in figure.data}
         self.assertEqual(traces[("1",)]["marker"]["color"], "#0072B2")
         self.assertEqual(traces[("1",)]["marker"]["size"], 14)
         self.assertEqual(traces[("geosphere:9",)]["marker"]["color"], "#9333EA")
         self.assertEqual(traces[("geosphere:9",)]["marker"]["size"], 14)
-        self.assertEqual(traces[("2",)]["marker"]["color"], "#9ca3af")
+        self.assertEqual(traces[("2",)]["marker"]["color"], "#dc2626")
         self.assertEqual(traces[("2",)]["marker"]["size"], 10)
         for trace in figure.data:
             for text in trace.text:
@@ -241,7 +240,7 @@ class HourlyAppTests(unittest.TestCase):
                 self.assertNotIn("Available measurements", text)
                 self.assertNotIn("synced", text)
                 self.assertIn("Status: Active", text)
-        figure = callback(self.app, "hourly-station-map.figure")([], "isel")
+        figure = callback(self.app, "catchment-area-station-map.figure")([], "isel")
         self.assertEqual(figure.layout.uirevision, "isel-map")
         self.assertEqual({tuple(t.customdata) for t in figure.data}, {("1",), ("3",)})
 

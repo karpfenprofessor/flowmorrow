@@ -10,6 +10,7 @@ from unittest.mock import patch
 from flowmorrow.app import create_app
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import SyncManager
+from test_browser import open_tab
 
 
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
@@ -40,14 +41,16 @@ class NavigationBrowserTests(unittest.TestCase):
                         page.on("pageerror", lambda error: errors.append(str(error)))
                         page.goto(f"http://127.0.0.1:{server.server_port}")
                         toggle = page.get_by_role(
-                            "switch", name="Hourly frequency for model preparation and Historical Measurements")
+                            "switch", name=re.compile(r"^Hourly frequency for model preparation"))
                         model = page.locator("#main-tabs .tab").filter(has_text="Model")
                         historical = page.locator("#main-tabs .tab").filter(
                             has_text="Historical Measurements")
                         for width in (1440, 850, 390):
                             page.set_viewport_size({"width": width, "height": 900})
                             expect(toggle).to_have_attribute("aria-checked", "true")
-                            expect(page.locator("#hourly-water-stations-table")).to_be_visible()
+                            expect(page.locator("#historical-tabs .model-subtab--selected")).to_have_text(
+                                "Catchment Area")
+                            expect(page.locator("#catchment-area-station-map")).to_be_visible()
                             # Wait for the ResizeObserver to update sticky dimensions.
                             page.wait_for_function("""() => {
                                 const t = document.querySelector('#model-frequency-toggle')
@@ -65,19 +68,25 @@ class NavigationBrowserTests(unittest.TestCase):
                             expect(toggle).to_have_attribute("aria-checked", "false")
                             expect(historical).to_have_class(re.compile(r"\btab--selected\b"))
                             expect(page.locator("#historical-tabs .model-subtab--selected")).to_have_text("Daily")
+                            toggle.click()
+                            expect(page.locator("#historical-tabs .model-subtab--selected")).to_have_text("Hourly")
+                            toggle.click()
+                            expect(page.locator("#historical-tabs .model-subtab--selected")).to_have_text("Daily")
                             model.click()
                             expect(page.locator("#model-tabs")).to_be_visible()
                             toggle.focus()
                             toggle.press("Space")
                             expect(toggle).to_have_attribute("aria-checked", "true")
                             expect(page.locator("#model-tabs")).to_be_visible()
-                            historical.click()
-                            expect(page.locator("#historical-tabs .model-subtab--selected")).to_have_text("Hourly")
-                            page.locator("#historical-tabs .tab").filter(has_text="Daily").click()
+                            open_tab(page, historical)
+                            expect(page.locator("#historical-tabs .model-subtab--selected")).to_have_text(
+                                "Catchment Area")
+                            open_tab(page, page.locator("#historical-tabs .tab").filter(has_text="Daily"))
                             expect(toggle).to_have_attribute("aria-checked", "true")
                             model.click()
-                            historical.click()
-                            expect(page.locator("#historical-tabs .model-subtab--selected")).to_have_text("Hourly")
+                            open_tab(page, historical)
+                            expect(page.locator("#historical-tabs .model-subtab--selected")).to_have_text(
+                                "Catchment Area")
                         self.assertEqual(errors, [])
                         browser.close()
                 finally:

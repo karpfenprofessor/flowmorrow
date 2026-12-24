@@ -430,6 +430,13 @@ table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: lef
 th, td { padding: 9px; border-bottom: 1px solid #e3e8ee; overflow-wrap: anywhere; }
 summary { cursor: pointer; margin: 20px 0 12px; }
 .station-panel { grid-column: 1 / -1; }
+.station-catalogue-panel > summary { margin: 0; }
+.station-catalogue-panel > summary > h2 { display: inline; margin: 0; }
+.station-catalogue-panel[open] > summary { margin-bottom: 14px; }
+.station-catalogue-panel > summary:focus-visible {
+    outline: 3px solid #80c4cb;
+    outline-offset: 4px;
+}
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .action-help { margin-bottom: 16px; color: #647687; font-size: 13px; line-height: 1.6; }
 .action-help p { margin: 0 0 8px; }

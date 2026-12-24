@@ -25,20 +25,21 @@ COLORS = {
     "water": "#0072B2",
     "weather": "#9333EA",
 }
-UNSELECTED_COLOR = "#9ca3af"
+UNSELECTED_COLORS = {"water": "#dc2626", "weather": "#dc2626"}
 SELECTED_MARKER_SIZE = 14
 UNSELECTED_MARKER_SIZE = 10
 
 
-def station_map_panel(graph_id="station-map", map_builder=None, class_name="panel"):
-    """Shared Daily/Hourly map styling, legend and attribution."""
+def station_map_panel(graph_id="station-map", map_builder=None, class_name="panel",
+                      selection_help="Change selections in the tables above."):
+    """Shared station map styling, legend and attribution."""
     map_builder = map_builder or station_map
     return html.Section([
-        html.H2("Station map"),
+        html.H2("Catchment Area Map"),
         html.P("Selected water stations are blue; selected weather stations are purple. "
-               "Stations not selected are smaller grey circles. "
+               "Unselected water and weather stations are smaller red circles. "
                "Colours do not indicate station health or data availability. "
-               "Change selections in the tables above.", className="muted"),
+                + selection_help, className="muted"),
         html.Ul([
             html.Li([
                 html.Span(className="station-map-symbol",
@@ -48,10 +49,12 @@ def station_map_panel(graph_id="station-map", map_builder=None, class_name="pane
             ]) for label, color, size in (
                 ("Water · selected", COLORS["water"], SELECTED_MARKER_SIZE),
                 ("Weather · selected", COLORS["weather"], SELECTED_MARKER_SIZE),
-                ("Not selected · either type", UNSELECTED_COLOR, UNSELECTED_MARKER_SIZE),
+                ("Water · not selected", UNSELECTED_COLORS["water"], UNSELECTED_MARKER_SIZE),
+                ("Weather · not selected", UNSELECTED_COLORS["weather"], UNSELECTED_MARKER_SIZE),
             )
         ], className="station-map-legend", **{"aria-label": "Station map legend"}),
-        dcc.Graph(id=graph_id, figure=map_builder([], [], "gail")),
+        dcc.Graph(id=graph_id, figure=map_builder([], [], "gail"),
+                  config={"displayModeBar": False}),
         html.P("Station data: eHYD / BMLUK; GeoSphere Austria (CC BY 4.0). Catchment: NGP 2021, "
                "BMLUK / Umweltbundesamt (CC BY 4.0). "
                "Map data: © OpenStreetMap contributors, SRTM. "
@@ -115,7 +118,7 @@ def station_map(stations, selected, river="gail", include_measurements=True, bou
             lon=[s["lon"] for s in group], lat=[s["lat"] for s in group],
             mode="markers", name=f"{kind.capitalize()} · {status}",
             customdata=[s["id"] for s in group],
-            marker={"color": color if status == "selected" else UNSELECTED_COLOR,
+            marker={"color": color if status == "selected" else UNSELECTED_COLORS[kind],
                     "size": SELECTED_MARKER_SIZE if status == "selected" else UNSELECTED_MARKER_SIZE,
                     "symbol": "circle"},
             text=hover,
@@ -129,17 +132,17 @@ def station_map(stations, selected, river="gail", include_measurements=True, bou
     )
     layers = []
     if boundary is not None:
-        for layer_type, opacity in (("fill", 0.14), ("line", 0.9)):
+        for layer_type, color, opacity in (("fill", "#ec4899", 0.14), ("line", "#9333ea", 0.9)):
             layer = {
                 "sourcetype": "geojson", "source": boundary, "type": layer_type,
-                "color": "#16754b", "opacity": opacity, "below": "traces",
+                "color": color, "opacity": opacity, "below": "traces",
             }
             if layer_type == "line":
                 layer["line"] = {"width": 2}
             layers.append(layer)
     fig.update_layout(updatemenus=[{
         "type": "dropdown", "direction": "down", "active": 0,
-        "x": 0.99, "y": 0.88, "xanchor": "right", "yanchor": "top",
+        "x": 0.99, "y": 0.99, "xanchor": "right", "yanchor": "top",
         "buttons": [
             {"label": "OpenTopoMap", "method": "relayout", "args": [{"map.layers": []}]},
             {"label": "OpenTopoMap + API Catchment Area" if boundary is not None else
