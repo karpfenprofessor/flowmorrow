@@ -1,5 +1,10 @@
 # Flowmorrow
 
+> **Pre-rebuild backup:** This branch preserves master at `7e2100e`.
+> See [API calls and reconstruction guide](docs/api-calls.md) for all current
+> external requests, parameters, workflows, and recovery instructions.
+> Git-ignored local data is not included in this backup.
+
 Flowmorrow is a local Python app for exploring historical river and weather
 measurements in Austria's **Gail and Isel catchments**, including their tributaries.
 You can discover stations, download their histories, compare measurements and
