@@ -28,6 +28,42 @@ class CatchmentCacheTests(unittest.TestCase):
             save_boundary(self.temp.name, "gail", Polygon(), "test-source")
         self.assertEqual(load_boundary(self.temp.name, "gail"), feature)
 
+    def test_legacy_boundary_is_moved_without_changing_content(self):
+        save_boundary(self.temp.name, "gail", self.geometry, "test-source")
+        folder = Path(self.temp.name) / "catchments"
+        destination = folder / "gail" / "ngp-2021" / "901870010.geojson"
+        legacy = folder / "901870010.geojson"
+        original = destination.read_bytes()
+        destination.rename(legacy)
+        self.assertIsNotNone(load_boundary(self.temp.name, "gail"))
+        self.assertEqual(destination.read_bytes(), original)
+        self.assertFalse(legacy.exists())
+
+    def test_legacy_boundary_does_not_replace_valid_destination(self):
+        save_boundary(self.temp.name, "gail", self.geometry, "old")
+        folder = Path(self.temp.name) / "catchments"
+        destination = folder / "gail" / "ngp-2021" / "901870010.geojson"
+        legacy = folder / "901870010.geojson"
+        destination.rename(legacy)
+        save_boundary(self.temp.name, "gail", self.geometry, "new")
+        self.assertEqual(load_boundary(self.temp.name, "gail")["properties"]["source"], "new")
+        self.assertFalse(legacy.exists())
+
+    def test_failed_migration_retains_original_and_can_be_retried(self):
+        save_boundary(self.temp.name, "gail", self.geometry, "test-source")
+        folder = Path(self.temp.name) / "catchments"
+        destination = folder / "gail" / "ngp-2021" / "901870010.geojson"
+        legacy = folder / "901870010.geojson"
+        destination.rename(legacy)
+        original = legacy.read_bytes()
+        with patch("flowmorrow.storage.catchments.os.replace", side_effect=OSError("disk")):
+            with self.assertRaisesRegex(OSError, "disk"):
+                load_boundary(self.temp.name, "gail")
+        self.assertEqual(legacy.read_bytes(), original)
+        self.assertEqual(list(folder.rglob("*.tmp")), [])
+        self.assertIsNotNone(load_boundary(self.temp.name, "gail"))
+        self.assertEqual(destination.read_bytes(), original)
+
     def test_fetch_saves_before_station_discovery_and_falls_back_without_overwrite(self):
         client = EhydClient()
         self.addCleanup(client.close)
@@ -47,7 +83,7 @@ class CatchmentCacheTests(unittest.TestCase):
 
     def test_corrupt_or_mismatched_cache_is_not_used(self):
         save_boundary(self.temp.name, "gail", self.geometry, "test-source")
-        path = Path(self.temp.name) / "catchments" / "901870010.geojson"
+        path = Path(self.temp.name) / "catchments" / "gail" / "ngp-2021" / "901870010.geojson"
         feature = json.loads(path.read_text())
         feature["properties"]["basin_id"] = "900540001"
         path.write_text(json.dumps(feature))
@@ -62,7 +98,7 @@ class CatchmentCacheTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "disk"):
                 save_boundary(self.temp.name, "gail", self.geometry, "replacement")
         self.assertEqual(load_boundary(self.temp.name, "gail"), previous)
-        self.assertEqual(list((Path(self.temp.name) / "catchments").glob("*.tmp")), [])
+        self.assertEqual(list((Path(self.temp.name) / "catchments").rglob("*.tmp")), [])
 
     def test_map_callbacks_read_cache_even_without_stations(self):
         from flowmorrow.app import create_app

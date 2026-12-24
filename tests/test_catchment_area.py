@@ -23,6 +23,15 @@ class CatchmentAreaTests(unittest.TestCase):
     def rows(self, kind="water", river="gail"):
         return callback(self.app, f"catchment-area-{kind}-stations-table.data")([], river)[0]
 
+    def test_lamah_status_and_match_details_are_inside_collapsed_logs(self):
+        for suffix, basin_type in (("-a", "A"), ("", "B")):
+            prefix = f"catchment-area-lamah{suffix}"
+            log = find(self.app.layout, f"{prefix}-log")
+            self.assertFalse(log.open)
+            self.assertEqual(log.children[0].children, f"LamaH {basin_type} log")
+            self.assertIsNotNone(find(log, f"{prefix}-status"))
+            self.assertIsNotNone(find(log, f"{prefix}-matches"))
+
     def test_catalogues_collapsed_and_station_metadata_visible_without_readings(self):
         for kind in ("water", "weather"):
             panel = find(self.app.layout, f"catchment-area-{kind}-stations-panel")

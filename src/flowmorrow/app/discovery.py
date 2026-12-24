@@ -5,13 +5,15 @@ from dash import html
 
 def discovery_panel(prefix=""):
     return html.Section([
+        html.H2("Catchment Station Discovery"),
         html.P([
-            "Reload updates the selected catchment's boundary and refreshes the list "
-            "of eHYD water stations and GeoSphere weather stations, including stations "
-            "on tributaries. It does not download measurements.",
+            "Refresh the selected river's catchment boundary and its eHYD water and "
+            "GeoSphere weather station lists, including tributary stations. "
+            "Existing selections are kept for stations that are still listed. "
+            "No measurements are downloaded.",
             html.Br(),
-            "Selections for stations that are still listed and stored data are kept. "
-            "New stations start unchecked. Stations no longer listed by a provider "
+            "Stored data is kept. New stations start unchecked. "
+            "Stations no longer listed by a provider "
             "are hidden, not deleted. If a provider refresh fails, its previous station "
             "list and selections are kept; use Reload to try again.",
         ], className="reload-description"),

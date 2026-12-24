@@ -9,6 +9,7 @@ from flowmorrow.app import catchment_area, weather
 from flowmorrow.app.views import station_map
 from flowmorrow.storage.database import Database
 from flowmorrow.storage.catchments import load_boundary
+from flowmorrow.storage.lamah import load_selected_basins
 from flowmorrow.sync import DiscoveryManager
 from flowmorrow.rivers import RIVERS, get_river
 
@@ -28,9 +29,14 @@ def create_app(database=None, discovery_manager=None) -> Dash:
 
     def cached_station_map(stations, selected, river="gail"):
         boundary = load_boundary(database.directory, river)
-        if boundary is None:
-            return station_map(stations, selected, river)
-        return station_map(stations, selected, river, boundary=boundary)
+        def saved_basins(basin_type):
+            try:
+                return load_selected_basins(database.directory, river, selected, basin_type)
+            except (OSError, ValueError, KeyError, TypeError):
+                return None
+
+        return station_map(stations, selected, river, boundary=boundary,
+                           basins=saved_basins("B"), basins_a=saved_basins("A"))
 
     app = Dash(__name__, title="flowmorrow", update_title=None)
     app.flowmorrow_database = database

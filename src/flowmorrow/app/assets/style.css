@@ -305,7 +305,7 @@ button.prep-start:disabled { cursor: not-allowed; }
 }
 
 .content-grid.catchment-grid { grid-template-columns: minmax(0, 1fr); }
-.catchment-grid > .reload-panel { align-self: start; }
+.catchment-grid > .reload-panel { align-self: start; grid-column: auto; }
 @media (min-width: 800px) {
     .content-grid.catchment-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -370,6 +370,17 @@ summary { cursor: pointer; margin: 20px 0 12px; }
     color: #355062; font-size: 12px; line-height: 1.8;
 }
 .reload-panel { box-shadow: none; }
+.lamah-actions-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    align-items: start;
+}
+.lamah-actions-grid > * { min-width: 0; }
+.lamah-actions-grid > .log-panel { margin: 0; }
+@media (max-width: 600px) {
+    .lamah-actions-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .reload-description { margin: 0 0 14px; color: #647687; font-size: 13px; line-height: 1.6; }
 .reload-button {
     background: #172b3a; font-weight: 600; line-height: 1.5;

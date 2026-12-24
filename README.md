@@ -53,7 +53,10 @@ stations are red, selected weather stations purple, and selected water stations
 blue. Tooltips show the station name, ID and status.
 
 Discovery saves the official NGP 2021 catchment boundary as WGS84 GeoJSON in
-`data/catchments/<basin-id>.geojson` (under `FLOWMORROW_DATA_DIR` when configured).
+`data/catchments/<river>/ngp-2021/<basin-id>.geojson`
+(under `FLOWMORROW_DATA_DIR` when configured).
+Existing flat boundary files are migrated locally when read, without re-downloading;
+a valid destination is never overwritten by the old copy.
 Each successful fetch atomically replaces that basin's snapshot. If the WFS fetch
 fails, discovery uses the last valid saved boundary and reports this in its log;
 without a valid snapshot, boundary discovery fails as before. Reload does not
@@ -65,6 +68,38 @@ and lightly shades the saved boundary behind station markers. Before the first
 successful boundary fetch, the dropdown indicates that no boundary is saved.
 The overlay works from local data; background map tiles still require internet.
 
+The **LamaH A and B Catchment Polygons** panel sits beside station reload (stacked
+on small screens), with separate **Load LamaH A Basins** and **Load LamaH B Basins**
+buttons. They read `data/lamah-ce/gauges/attributes/Gauge_attributes.csv` and,
+respectively, `full-upstream/polygons/Basins_A.{shp,shx,dbf,prj}` or
+`incremental/polygons/Basins_B.{shp,shx,dbf,prj}` locally. Exact Austrian
+`govnr` → LamaH `ID` → polygon `ID` matches are made for all database water
+stations belonging to the river selected when clicked, including unchecked stations;
+ambiguous or missing
+matches are listed rather than guessed. No time series are imported.
+The controls use two rows, with A/B buttons on the left and their collapsible
+**LamaH A log** and **LamaH B log** on the right (stacked on narrow screens). Logs
+contain load results or errors, plus the active river's station names, eHYD IDs,
+basin IDs and unmatched entries. No standalone load-status labels are shown.
+
+Polygons are reprojected to WGS84 GeoJSON and saved in
+`data/catchments/<river>/lamah-a/<generation>/<ehyd-station-id>.geojson` or
+`data/catchments/<river>/lamah-b/<generation>/<ehyd-station-id>.geojson`.
+A small `current.json` pointer identifies the active generation. Conversion and
+staging finish before publishing; the river/type pointer is replaced atomically.
+If conversion or publication fails, the previous snapshot stays active.
+Reload creates new files and removes the previous generation's generated files,
+without deleting unrelated files or following links/junctions. Loading one river
+or basin type does not modify the other river's or basin type's files.
+The **LamaH A Basins (selected stations)** and **LamaH B Basins (selected stations)**
+map options show only checked water stations in the active river, using amber for
+A and green for B. Check at least one
+matched station to see polygons. API and LamaH overlays are separate menu choices.
+A polygons cover the full upstream catchment of each gauge and can overlap.
+B polygons are incremental areas between gauges in the complete LamaH network,
+not full upstream catchments; matched polygons can leave gaps.
+Source: LamaH-CE, Klingler et al. (2021), CC BY-SA 4.0; source files remain unchanged.
+
 ## Model workflows (unfinished)
 
 **Model → Preparation**, **Training** and **Evaluation** are currently inactive
@@ -74,7 +109,8 @@ their controls, register their callbacks or start model workers.
 
 The manually curated gauge ordering has been removed. Catchment discovery,
 geographic boundary filtering, station selections and weather forecasts are
-unchanged. No LamaH importer or replacement connectivity is implemented yet.
+unchanged. Only local LamaH polygon conversion is implemented; measurement
+imports and replacement model connectivity are not yet available.
 
 On the next startup, a separate one-time migration removes Flowmorrow-generated
 saved model manifests, UUID-named LightGBM artifacts and temporary manifests from

@@ -57,7 +57,8 @@ def station_map_panel(graph_id="station-map", map_builder=None, class_name="pane
                   config={"displayModeBar": False}),
         html.P("Station data: eHYD / BMLUK; GeoSphere Austria (CC BY 4.0). Catchment: NGP 2021, "
                "BMLUK / Umweltbundesamt (CC BY 4.0). "
-               "Map data: © OpenStreetMap contributors, SRTM. "
+                "LamaH-CE A/B basins: Klingler et al. (2021), CC BY-SA 4.0. "
+                "Map data: © OpenStreetMap contributors, SRTM. "
                "Map style: © OpenTopoMap (CC-BY-SA 3.0).",
                className="muted attribution"),
     ], className=class_name)
@@ -86,14 +87,22 @@ def station_map_style():
 
 def restore_map_overlay(figure, relayout):
     """Keep the user's overlay choice during selection changes and discovery polls."""
-    if relayout and relayout.get("map.layers") and figure.layout.updatemenus:
-        layers = figure.layout.updatemenus[0].buttons[1].args[0]["map.layers"]
+    if relayout and "map.layers" in relayout and figure.layout.updatemenus:
+        old_layers = relayout["map.layers"]
+        active = 0
+        if old_layers:
+            source = old_layers[0].get("source", {})
+            active = 1
+            if isinstance(source, dict) and source.get("type") == "FeatureCollection":
+                active = 3 if source.get("basin_type") == "A" else 2
+        layers = figure.layout.updatemenus[0].buttons[active].args[0]["map.layers"]
         figure.update_layout(map_layers=layers)
-        figure.layout.updatemenus[0].active = 1 if layers else 0
+        figure.layout.updatemenus[0].active = active
     return figure
 
 
-def station_map(stations, selected, river="gail", include_measurements=True, boundary=None):
+def station_map(stations, selected, river="gail", include_measurements=True, boundary=None,
+                basins=None, basins_a=None):
     config = get_river(river)
     fig = go.Figure()
     for kind, status, color in [
@@ -140,6 +149,15 @@ def station_map(stations, selected, river="gail", include_measurements=True, bou
             if layer_type == "line":
                 layer["line"] = {"width": 2}
             layers.append(layer)
+    def polygon_layers(source, fill, line):
+        if source is None:
+            return []
+        return [
+            {"sourcetype": "geojson", "source": source, "type": "fill",
+             "color": fill, "opacity": 0.22, "below": "traces"},
+            {"sourcetype": "geojson", "source": source, "type": "line",
+             "color": line, "opacity": 0.9, "line": {"width": 2}, "below": "traces"},
+        ]
     fig.update_layout(updatemenus=[{
         "type": "dropdown", "direction": "down", "active": 0,
         "x": 0.99, "y": 0.99, "xanchor": "right", "yanchor": "top",
@@ -148,6 +166,12 @@ def station_map(stations, selected, river="gail", include_measurements=True, bou
             {"label": "OpenTopoMap + API Catchment Area" if boundary is not None else
                       "API Catchment Area (not saved yet)",
              "method": "relayout", "args": [{"map.layers": layers}]},
+            {"label": "LamaH B Basins (selected stations)",
+             "method": "relayout",
+             "args": [{"map.layers": polygon_layers(basins, "#059669", "#047857")}]},
+            {"label": "LamaH A Basins (selected stations)",
+             "method": "relayout",
+             "args": [{"map.layers": polygon_layers(basins_a, "#d97706", "#92400e")}]},
         ],
     }])
     return fig
