@@ -3,8 +3,7 @@
 import unittest
 
 from flowmorrow.app.views import station_map, station_map_panel, station_map_style
-from test_history import station
-from test_weather import weather_station
+from helpers import station, weather_station
 
 
 class StationMapTests(unittest.TestCase):

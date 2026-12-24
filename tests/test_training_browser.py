@@ -11,14 +11,14 @@ import plotly.graph_objects as go
 from flowmorrow.app import create_app
 from flowmorrow.forecasting.training import build_rows, saved_model
 from flowmorrow.storage.database import Database
-from flowmorrow.sync import SyncManager
+from flowmorrow.sync import DiscoveryManager
 from test_training import seed_snapshot
 
 
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
                      "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
 class TrainingBrowserTests(unittest.TestCase):
-    def test_select_toggle_train_switch_rivers_and_show_saved_model(self):
+    def test_select_train_switch_rivers_and_show_saved_model_without_frequency_toggle(self):
         from playwright.sync_api import sync_playwright, expect
         from werkzeug.serving import make_server
 
@@ -26,7 +26,7 @@ class TrainingBrowserTests(unittest.TestCase):
             db = Database(directory)
             self.addCleanup(db.close)
             seed_snapshot(db)
-            sync = SyncManager(db)
+            sync = DiscoveryManager(db)
             entered, release = Event(), Event()
 
             def held_features(*args, **kwargs):
@@ -71,11 +71,7 @@ class TrainingBrowserTests(unittest.TestCase):
                         expect(page.locator("#training-input-summary")).not_to_contain_text("air_temperature")
                         temperature.check()
                         expect(page.locator("#training-start")).to_be_enabled()
-                        page.locator("#model-frequency-toggle").click()
-                        expect(page.locator("#training-start")).to_be_disabled()
-                        expect(page.locator("#training-input-summary")).to_contain_text("Switch to Hourly")
-                        page.locator("#model-frequency-toggle").click()
-                        choose("training-target", "Mauthen")
+                        expect(page.locator("#model-frequency-toggle")).to_have_count(0)
                         expect(page.locator("#training-start")).to_be_enabled()
                         page.locator("#training-start").click()
                         expect(page.locator("#training-run-status")).to_contain_text(

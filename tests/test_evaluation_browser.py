@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 from flowmorrow.app import create_app
 from flowmorrow.forecasting.training import TrainingManager
 from flowmorrow.storage.database import Database
-from flowmorrow.sync import SyncManager
+from flowmorrow.sync import DiscoveryManager
 from test_training import seed_snapshot
 
 
@@ -40,7 +40,7 @@ class EvaluationBrowserTests(unittest.TestCase):
                                           selected_series=[])
                 TrainingManager(db).start("gail", "212647", "fixture", background=False)
                 TrainingManager(db).start("gail", "212613", "fixture", background=False)
-            sync = SyncManager(db)
+            sync = DiscoveryManager(db)
             with (patch.object(sync, "start_discovery", return_value=None),
                   patch("flowmorrow.app.station_map", return_value=go.Figure())):
                 app = create_app(db, sync)

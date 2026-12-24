@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from flowmorrow.app import create_app
 from flowmorrow.storage.database import Database
-from flowmorrow.sync import SyncManager
+from flowmorrow.sync import DiscoveryManager
 
 
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
@@ -20,7 +20,7 @@ class ActivityBrowserTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             db = Database(directory)
-            manager = SyncManager(db)
+            manager = DiscoveryManager(db)
             with patch.object(manager, "start_discovery", return_value=False):
                 app = create_app(db, manager)
                 server = make_server("127.0.0.1", 0, app.server, threaded=True)
@@ -38,10 +38,8 @@ class ActivityBrowserTests(unittest.TestCase):
                         errors = []
                         page.on("pageerror", lambda error: errors.append(str(error)))
                         page.goto(f"http://127.0.0.1:{server.server_port}")
-                        page.locator("#model-frequency-toggle").click()
                         indicator = page.locator("#global-activity")
-                        expect(page.locator("#sync-status")).to_contain_text(
-                            "No measurements downloaded", timeout=20000)
+                        expect(page.locator("#catchment-area-discovery-log-panel")).to_be_hidden()
                         expect(indicator).to_have_attribute("data-active", "false")
                         self.assertEqual(page.title(), "flowmorrow")
                         expect(page.locator("h1")).to_contain_text("flowmorrow")

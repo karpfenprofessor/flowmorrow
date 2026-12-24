@@ -27,7 +27,7 @@
             const body = JSON.parse(options?.body);
             const changed = body.changedPropIds || [];
             return !(changed.length === 1
-                && ["sync-poll.n_intervals", "preparation-poll.n_intervals",
+                && ["discovery-poll.n_intervals", "preparation-poll.n_intervals",
                     "training-poll.n_intervals"].includes(changed[0]));
         } catch {
             return true;

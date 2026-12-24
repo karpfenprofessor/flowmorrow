@@ -89,7 +89,7 @@ def chart_window(database, river, target, model_file, start_date, end_date):
             extra = database.connection.execute(f"""
                 SELECT series_id, observed_at, value, fill_method
                 FROM prepared_observations
-                WHERE river_id=? AND frequency='hourly' AND series_id IN ({placeholders})
+                WHERE river_id=? AND series_id IN ({placeholders})
                     AND observed_at BETWEEN ? AND ?
             """, [river, *ids, start, end]).fetchdf()
             observations = pd.concat([observations, extra], ignore_index=True)

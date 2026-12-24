@@ -7,16 +7,17 @@ def discovery_panel(prefix=""):
     return html.Section([
         html.P([
             "Find eHYD water stations and GeoSphere weather stations in the selected "
-            "catchment, including tributaries, and list their measurements. This does not download "
+            "catchment, including tributaries. This does not list or download "
             "measurements. All stations start unchecked.",
             html.Br(),
-            html.Strong("Reload rebuilds this catchment's station links: "),
-            "after confirmation, discovered memberships, selections and discovery logs "
-            "are reset. Shared stations, measurements, raw archives and sync history are retained. "
-            "Manual memberships are retained. Failed discovery can be retried with Reload.",
+            html.Strong("Reload refreshes this catchment's station links and boundary: "),
+            "matching selections, stored data and manual memberships are retained. "
+            "Unavailable stations are hidden, not deleted. A failed provider refresh retains "
+            "its previous catalogue. Failed discovery can be retried with Reload.",
         ], className="reload-description"),
         html.Button("Reload Available Stations in Catchment Area",
-                    id=f"{prefix}refresh-stations", n_clicks=0, className="reload-button"),
+                     id=f"{prefix}refresh-stations", n_clicks=0, className="reload-button"),
+        html.Div(id=f"{prefix}action-status", role="status"),
         html.Details([
             html.Summary("Discovery log"),
             html.Div(id=f"{prefix}discovery-status", hidden=True),

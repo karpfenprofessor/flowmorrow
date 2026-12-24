@@ -103,5 +103,5 @@ def register_callbacks(app, database):
                              for k in ("model_run", "synced_at")]
             freshness = f"Model run: {model} · Last successful sync: {synced}"
         error = result["error"] if result and result["river"] == river else ""
-        return (cards or html.P("Select weather stations in Historical Measurements.",
+        return (cards or html.P("Select weather stations in Catchment Area.",
                                 className="muted"), freshness, not stations, error)

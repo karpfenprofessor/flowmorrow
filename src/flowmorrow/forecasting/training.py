@@ -69,7 +69,7 @@ def configuration_label(manifest):
 def resolve_inputs(summary, river, target, selected_series=None):
     """Use only the published snapshot, never current catalogue selections."""
     upstream = upstream_gauges(river, target)
-    if not summary or summary["frequency"] != "hourly":
+    if not summary:
         raise ValueError("Prepare an hourly dataset first.")
     if summary["time_basis"] != "UTC":
         raise ValueError("Training requires hourly inputs with a confirmed UTC time basis.")
@@ -123,7 +123,7 @@ def read_snapshot(database, river, target, expected_run, *, start=None, end=None
                   selected_series=None):
     """Copy under the shared lock; feature building and fitting never hold it."""
     with database.lock:
-        summary = database.prepared_summary(river, "hourly")
+        summary = database.prepared_summary(river)
         if not summary or summary["run_id"] != expected_run:
             raise ValueError("Preparation changed. Refresh the target selection and try again.")
         inputs = resolve_inputs(summary, river, target, selected_series)
@@ -140,7 +140,7 @@ def read_snapshot(database, river, target, expected_run, *, start=None, end=None
         observations = database.connection.execute(f"""
             SELECT series_id, observed_at, value, fill_method
             FROM prepared_observations
-            WHERE river_id=? AND frequency='hourly' AND series_id IN ({placeholders}) {bounds}
+            WHERE river_id=? AND series_id IN ({placeholders}) {bounds}
         """, parameters).fetchdf()
     return summary, inputs, observations
 
@@ -415,10 +415,8 @@ class TrainingManager:
         with self.state_lock:
             return deepcopy({"run": self.states.get((river, target)), "busy": self.busy})
 
-    def start(self, river, target, preparation_run, frequency="hourly", background=True,
+    def start(self, river, target, preparation_run, background=True,
               selected_series=None):
-        if frequency != "hourly":
-            raise ValueError("Switch to Hourly to train a model.")
         upstream_gauges(river, target)
         if not preparation_run:
             raise ValueError("Prepare an hourly dataset first.")

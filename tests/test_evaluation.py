@@ -57,17 +57,17 @@ class EvaluationTests(unittest.TestCase):
         app = create_app(self.db)
         refresh = next(v["callback"].__wrapped__ for key, v in app.callback_map.items()
                        if "evaluation-context.data" in key)
-        first = refresh("gail", "hourly", "model", "evaluation", None,
+        first = refresh("gail", "model", "evaluation", None,
                         0, 0, 0, 0, None, None, None)
         self.assertEqual(len(first[7]), 2)
-        switched = refresh("gail", "hourly", "model", "evaluation", "212647",
+        switched = refresh("gail", "model", "evaluation", "212647",
                            0, 0, 0, 0, first[4], first[5], first[3],
                            self.manifest["configuration_id"])
         self.assertEqual(switched[3]["model_file"], self.filename)
         render = next(v["callback"].__wrapped__ for key, v in app.callback_map.items()
                       if "evaluation-chart.figure" in key)
         figure, _, _, cards = render(switched[3], first[4], first[5], None,
-                                    "gail", "hourly", "212647", None,
+                                    "gail", "212647", None,
                                     self.manifest["configuration_id"])
         self.assertEqual(len(figure.data), 4)
         self.assertTrue(cards)
@@ -190,16 +190,16 @@ class EvaluationTests(unittest.TestCase):
     def test_downstream_references_are_hidden_and_not_model_inputs(self):
         self.db.execute("""
             INSERT INTO prepared_measurements
-                (river_id, frequency, series_id, station_id, station_name, parameter,
+                (river_id, series_id, station_id, station_name, parameter,
                  unit, kind, valid_count, missing_count, time_basis)
-            SELECT river_id, frequency, 'reference', '212670', 'Rattendorf',
+            SELECT river_id, 'reference', '212670', 'Rattendorf',
                 parameter, unit, kind, valid_count, missing_count, time_basis
             FROM prepared_measurements WHERE series_id='target'
         """)
         self.db.execute("""
             INSERT INTO prepared_observations
-                (river_id, frequency, series_id, observed_at, value, fill_method)
-            SELECT river_id, frequency, 'reference', observed_at, value * 2, fill_method
+                (river_id, series_id, observed_at, value, fill_method)
+            SELECT river_id, 'reference', observed_at, value * 2, fill_method
             FROM prepared_observations WHERE series_id='target'
         """)
         manifest, inputs, observations, start, end = chart_window(
@@ -237,7 +237,7 @@ class EvaluationTests(unittest.TestCase):
         navigate = next(v["callback"].__wrapped__ for key, v in app.callback_map.items()
                         if "evaluation-previous.disabled" in key)
         previous = {"river": "gail", "target": "212647"}
-        updated = refresh("gail", "hourly", "model", "evaluation", "212613", 0, 0,
+        updated = refresh("gail", "model", "evaluation", "212613", 0, 0,
                           0, 0, "2024-01-05", "2024-01-12", previous)
         self.assertEqual(updated[3]["target"], "212613")
         self.assertIs(updated[4], no_update)
@@ -245,15 +245,15 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(navigate(updated[3], "2024-01-01", "2024-01-30"), (True, True))
         self.assertEqual(navigate(updated[3], "2024-01-05", "2024-01-12"), (False, False))
         with patch("flowmorrow.app.evaluation.ctx", SimpleNamespace(triggered_id="evaluation-next")):
-            forward = refresh("gail", "hourly", "model", "evaluation", "212613", 0, 0,
+            forward = refresh("gail", "model", "evaluation", "212613", 0, 0,
                               0, 1, "2024-01-05", "2024-01-12", updated[3])
         self.assertEqual(forward[4:6], ("2024-01-13", "2024-01-22"))
         with patch("flowmorrow.app.evaluation.ctx", SimpleNamespace(triggered_id="evaluation-previous")):
-            backward = refresh("gail", "hourly", "model", "evaluation", "212613", 0, 0,
+            backward = refresh("gail", "model", "evaluation", "212613", 0, 0,
                                1, 1, "2024-01-13", "2024-01-30", updated[3])
         self.assertEqual(backward[4:6], ("2024-01-03", "2024-01-12"))
 
-    def test_ui_scope_click_replay_and_frequency(self):
+    def test_ui_scope_click_replay(self):
         self.assertEqual(model_options(self.db, "isel"), [])
         app = create_app(self.db)
         self.assertIsNotNone(find(app.layout, "evaluation-chart"))
@@ -263,7 +263,7 @@ class EvaluationTests(unittest.TestCase):
 
         refresh = callback("evaluation-context.data")
         options, selected, disabled, context, start, end, status, models, model_id, model_disabled = refresh(
-            "gail", "hourly", "model", "evaluation", None, 0, 0, 0, 0, None, None, None)
+            "gail", "model", "evaluation", None, 0, 0, 0, 0, None, None, None)
         self.assertEqual(selected, "212647")
         self.assertFalse(disabled)
         self.assertFalse(model_disabled)
@@ -271,35 +271,30 @@ class EvaluationTests(unittest.TestCase):
         self.assertIn("fixture", status)
         render = callback("evaluation-chart.figure")
         with patch("flowmorrow.app.evaluation.ctx", SimpleNamespace(triggered_id=None)):
-            initial = render(context, start, end, None, "gail", "hourly", selected)
+            initial = render(context, start, end, None, "gail", selected)
         self.assertEqual(len(initial[0].data), 4)
         with patch("flowmorrow.app.evaluation.ctx", SimpleNamespace(triggered_id="evaluation-chart")):
             clicked = render(context, start, end, {
                 "points": [{"x": "2024-01-04 05:00:00", "customdata": ["temperature"]},
                            {"x": "2024-01-04 05:00:00", "customdata": ["discharge"]}]},
-                "gail", "hourly", selected)
+                "gail", selected)
             self.assertEqual(len(clicked[0].data), 6)
             self.assertIn("60 hourly discharge", clicked[1])
             ignored = render(context, start, end, {
                 "points": [{"x": "2024-01-04 05:00:00", "customdata": ["temperature"]}]},
-                "gail", "hourly", selected)
+                "gail", selected)
             self.assertTrue(all(value is no_update for value in ignored))
-        switched = render(context, start, end, None, "isel", "hourly", selected)
+        switched = render(context, start, end, None, "isel", selected)
         self.assertEqual(len(switched[0].data), 0)
-        daily = refresh("gail", "daily", "model", "evaluation", selected, 0, 0,
-                        0, 0, start, end, context)
-        self.assertTrue(daily[2])
-        self.assertIsNone(daily[3])
-        self.assertIn("Switch to Hourly", daily[6])
-        unchanged = refresh("gail", "hourly", "model", "evaluation", selected, 0, 0,
+        unchanged = refresh("gail", "model", "evaluation", selected, 0, 0,
                             0, 0, start, end, context)
         self.assertIs(unchanged[3], no_update)
         self.db.execute("UPDATE prepared_datasets SET run_id='new'")
-        updated = refresh("gail", "hourly", "model", "evaluation", selected, 0, 1,
+        updated = refresh("gail", "model", "evaluation", selected, 0, 1,
                           0, 0, start, end, context)
         self.assertEqual(updated[3]["current_preparation_run_id"], "new")
         with patch("flowmorrow.app.evaluation.ctx", SimpleNamespace(triggered_id=None)):
-            stale = render(updated[3], start, end, None, "gail", "hourly", selected)
+            stale = render(updated[3], start, end, None, "gail", selected)
         self.assertIn("Retrain", stale[1])
 
 

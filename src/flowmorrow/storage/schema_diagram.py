@@ -38,21 +38,27 @@ class Relationship:
 SECTIONS = (
     Section(
         "Rivers and measurements",
-        "Catalogue, river membership, station selections and source measurements. "
-        "Hourly weather readings and chunk provenance are stored only in DuckDB; weather times are UTC, "
-        "as are verified LamaH-CE discharge imports. Other discharge times remain unspecified wall-clock.",
-        ("rivers", "river_stations", "hourly_station_selections", "stations", "series",
-         "observations", "hourly_series", "hourly_observations", "hourly_weather_chunks"),
+        "Catalogue, river membership and one station selection per river. The existing "
+        "hourly_station_selections table stores Catchment Area selections for Model and Forecast. "
+        "Hourly source tables remain for a future LamaH importer; Daily sources and "
+        "retired measurement sync tables have been dropped.",
+        ("rivers", "river_stations", "hourly_station_selections", "stations",
+         "hourly_series", "hourly_observations"),
     ),
     Section(
-        "Sync and discovery",
-        "Run logs and their relationships to rivers, stations and series.",
-        ("sync_runs", "sync_items", "discovery_runs", "discovery_events",
-         "rivers", "stations", "series"),
+        "Station discovery",
+        "Station-only discovery runs and their progress logs, scoped by river.",
+        ("discovery_runs", "discovery_events", "rivers"),
+    ),
+    Section(
+        "Application migrations",
+        "One-time startup migrations and pending legacy file deletions. Database cleanup commits "
+        "once; failed file deletions are retried without clearing measurements again.",
+        ("app_migrations", "legacy_cleanup_files"),
     ),
     Section(
         "Prepared data and forecasts",
-        "Per-river and frequency published snapshots, with timestamped values, and per-river forecasts. Snapshot station and "
+        "One published hourly snapshot per river, with timestamped values, and per-river forecasts. Snapshot station and "
         "series columns are retained copies, not links to the live catalogue. Hourly weather fills "
         "record their method and donor station IDs while preserving original values and quality fields.",
         ("prepared_datasets", "prepared_measurements", "prepared_observations",
@@ -67,23 +73,15 @@ RELATIONSHIPS = (
     Relationship("stations", ("id",), "river_stations", ("station_id",)),
     Relationship("rivers", ("id",), "hourly_station_selections", ("river_id",)),
     Relationship("stations", ("id",), "hourly_station_selections", ("station_id",)),
-    Relationship("stations", ("id",), "series", ("station_id",)),
-    Relationship("series", ("id",), "observations", ("series_id",)),
     Relationship("stations", ("id",), "hourly_series", ("station_id",)),
     Relationship("hourly_series", ("id",), "hourly_observations", ("series_id",)),
-    Relationship("stations", ("id",), "hourly_weather_chunks", ("station_id",)),
-    Relationship("rivers", ("id",), "sync_runs", ("river_id",)),
-    Relationship("sync_runs", ("id",), "sync_items", ("run_id",)),
-    Relationship("stations", ("id",), "sync_items", ("station_id",)),
-    Relationship("series", ("id",), "sync_items", ("series_id",), optional=True),
     Relationship("rivers", ("id",), "discovery_runs", ("river_id",)),
     Relationship("discovery_runs", ("id",), "discovery_events", ("run_id",)),
     Relationship("rivers", ("id",), "prepared_datasets", ("river_id",)),
     Relationship("rivers", ("id",), "weather_forecast_runs", ("river_id",)),
-    Relationship("prepared_datasets", ("river_id", "frequency"), "prepared_measurements",
-                 ("river_id", "frequency")),
-    Relationship("prepared_measurements", ("river_id", "frequency", "series_id"),
-                  "prepared_observations", ("river_id", "frequency", "series_id")),
+    Relationship("prepared_datasets", ("river_id",), "prepared_measurements", ("river_id",)),
+    Relationship("prepared_measurements", ("river_id", "series_id"),
+                  "prepared_observations", ("river_id", "series_id")),
     Relationship("weather_forecast_runs", ("river_id",),
                  "weather_forecast_hours", ("river_id",)),
 )
