@@ -159,7 +159,7 @@ class AppLayoutTests(unittest.TestCase):
         inputs = app.callback_map["historical-tabs.value"]["inputs"]
         self.assertNotIn({"id": "historical-tabs", "property": "value"}, inputs)
 
-    def test_historical_menu_has_daily_and_hourly_station_catalogues(self):
+    def test_historical_menu_has_daily_hourly_and_catchment_area_station_catalogues(self):
         app = self.app()
         historical = find(app.layout, "main-tabs").children[0]
         self.assertEqual(historical.value, "historical")
@@ -167,7 +167,8 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(subtabs.id, "historical-tabs")
         self.assertEqual(subtabs.value, "hourly")
         self.assertEqual([(tab.label, tab.value) for tab in subtabs.children],
-                         [("Daily", "daily"), ("Hourly", "hourly")])
+                         [("Daily", "daily"), ("Hourly", "hourly"),
+                          ("Catchment Area", "catchment-area")])
         daily = subtabs.children[0]
         for component_id in ("refresh-stations", "discovery-log-panel", "sync-button",
                              "sync-stations-table", "weather-stations-table", "sync-log-panel",
@@ -183,6 +184,11 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIsNone(find(hourly, "sync-button"))
         self.assertEqual(find(hourly, "hourly-water-stations-table").row_selectable, "multi")
         self.assertEqual(find(hourly, "hourly-weather-stations-table").row_selectable, "multi")
+        catchment = subtabs.children[2]
+        self.assertIsNotNone(find(catchment, "catchment-area-water-stations-table"))
+        self.assertIsNone(find(catchment, "hourly-water-stations-table"))
+        self.assertIsNone(find(catchment, "hourly-weather-stations-table"))
+        self.assertEqual(find(catchment, "catchment-area-water-stations-table").row_selectable, False)
 
     def test_model_menu_has_preparation_training_and_evaluation(self):
         app = self.app()

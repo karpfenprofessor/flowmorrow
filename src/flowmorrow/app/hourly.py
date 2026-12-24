@@ -6,24 +6,12 @@ from threading import Lock
 from dash import Input, Output, State, dcc, html, no_update, set_props
 
 from flowmorrow.app.stations import (
-    daily_measurement_fields, selected_station_ids, station_rows, station_table_layout,
+    daily_measurement_fields, selected_station_ids, station_measurement_fields,
+    station_rows, station_table_layout,
 )
 from flowmorrow.app.views import station_map, station_map_panel
 from flowmorrow.hourly import HourlyImporter
 from flowmorrow.hourly_weather import HourlyWeatherDownloader
-
-
-def station_measurement_fields(station):
-    fields = daily_measurement_fields(station)
-    if not station["measurements"]:
-        fields["measurements"] = "No imported hourly data"
-    if not station["downloaded_measurements"]:
-        fields["downloaded_measurements"] = "None imported"
-        fields["measurement_completeness"] = "None imported"
-    else:
-        for field in ("downloaded_measurements", "measurement_completeness"):
-            fields[field] = fields[field].replace("Not downloaded", "No valid readings")
-    return fields
 
 
 def layout(map_builder=station_map):

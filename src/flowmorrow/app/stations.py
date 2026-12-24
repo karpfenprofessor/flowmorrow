@@ -1,4 +1,4 @@
-"""Station catalogue tables shared by the Daily and Hourly views."""
+"""Station catalogue tables shared by Historical Measurements views."""
 
 import json
 
@@ -7,8 +7,8 @@ from dash import dash_table
 from flowmorrow.formatting import measurement_label
 
 
-def station_table_layout(weather=False, table_id=None, hourly=False):
-    """Keep both catalogues' selection, coverage columns and styling identical."""
+def station_table_layout(weather=False, table_id=None, hourly=False, selectable=True):
+    """Keep shared catalogues' layout, coverage columns and styling identical."""
     columns = [
         ("Station", "name"), ("GeoSphere ID" if weather else "HZB ID", "station_id"),
         ("History / elevation" if weather else "Watercourse", "watercourse"),
@@ -46,10 +46,12 @@ def station_table_layout(weather=False, table_id=None, hourly=False):
             "last_success": "When the last successful download finished (UTC), "
                             "not the date of the latest measurement.",
         }
+    selection = ({"row_selectable": "multi", "selected_row_ids": [], "selected_rows": []}
+                 if selectable else {"row_selectable": False})
     return dash_table.DataTable(
         id=table_id or ("weather-stations-table" if weather else "sync-stations-table"),
         columns=[{"name": name, "id": key} for name, key in columns],
-        data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
+        data=[], **selection,
         tooltip_header={
             "station_id": "Station identifier used by GeoSphere Austria." if weather else
                           "Station identifier used by eHYD.",
@@ -94,6 +96,19 @@ def daily_measurement_fields(station):
         ) or "None downloaded",
         "last_success": station["last_success"] or "—",
     }
+
+
+def station_measurement_fields(station):
+    fields = daily_measurement_fields(station)
+    if not station["measurements"]:
+        fields["measurements"] = "No imported hourly data"
+    if not station["downloaded_measurements"]:
+        fields["downloaded_measurements"] = "None imported"
+        fields["measurement_completeness"] = "None imported"
+    else:
+        for field in ("downloaded_measurements", "measurement_completeness"):
+            fields[field] = fields[field].replace("Not downloaded", "No valid readings")
+    return fields
 
 
 def empty_measurement_fields(_station):
