@@ -12,16 +12,23 @@ from helpers import weather_station
 
 
 class WeatherDiscoveryTests(unittest.TestCase):
-    def test_discovery_only_requests_metadata_and_excludes_closed_and_outside(self):
+    def test_discovery_includes_inactive_and_missing_activity_but_requires_location(self):
         client = GeosphereClient()
         self.addCleanup(client.close)
-        stations = [weather_station(i)["metadata"] for i in range(1, 4)]
+        stations = [weather_station(i)["metadata"] for i in range(1, 7)]
         stations[1]["is_active"] = False
-        stations[2]["lon"] = 20
+        del stations[2]["is_active"]
+        stations[3]["lon"] = 20
+        stations[4]["lon"] = None
+        stations[5]["lon"] = 12
         with patch.object(client, "get", return_value=Mock(json=lambda: {"stations": stations})) as get:
             result = client.discover(basin=Polygon([(12, 46), (14, 46), (14, 48), (12, 48)]))
-        self.assertEqual([s["id"] for s in result], ["geosphere:1"])
-        self.assertEqual(client.unavailable_station_ids, ["geosphere:2"])
+        self.assertEqual([s["id"] for s in result],
+                         ["geosphere:1", "geosphere:2", "geosphere:3", "geosphere:6"])
+        self.assertFalse(result[1]["metadata"]["is_active"])
+        self.assertNotIn("is_active", result[2]["metadata"])
+        self.assertTrue(all(not s["closed"] for s in result))
+        self.assertEqual(client.unavailable_station_ids, [])
         get.assert_called_once_with(BASE + "/metadata")
         self.assertFalse(hasattr(client, "series"))
         self.assertFalse(hasattr(client, "download"))

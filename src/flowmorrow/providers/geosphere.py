@@ -52,9 +52,6 @@ class GeosphereClient(EhydClient):
         stations = []
         self.unavailable_station_ids = []
         for s in self.metadata()["stations"]:
-            if not s.get("is_active"):
-                self.unavailable_station_ids.append(f"geosphere:{s['id']}")
-                continue
             if s.get("lon") is None or s.get("lat") is None:
                 continue
             if not basin.covers(Point(s["lon"], s["lat"])):

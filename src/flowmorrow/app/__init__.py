@@ -162,9 +162,11 @@ def create_app(database=None, discovery_manager=None) -> Dash:
         log = "\n".join(f"{e['created_at'][:19]} UTC  {e['message']}" for e in events)
         status = (f"Discovery {run['status']}: {run['message']}" if run
                   else "Station catalogue not yet discovered.")
+        # Set the initial state for a new run only; polling must respect manual toggles.
+        log_open = bool(reload_clicks and run_id) if run_id != previous_run else no_update
         return (
             stations if stations != previous_stations else no_update, busy, status, log,
-            bool(reload_clicks and run_id and run_id != previous_run), not bool(events),
+            log_open, not bool(events),
             run_id or "no-discovery", run_id, "true" if busy else "false", not busy,
         )
 

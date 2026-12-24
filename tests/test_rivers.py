@@ -5,7 +5,7 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
 
 from flowmorrow.providers.catchment import CatchmentClient
 from flowmorrow.providers.ehyd import BASIN_WFS, STATIONS, EhydClient, basin_geometry
@@ -66,6 +66,45 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(self.db.query("SELECT id FROM stations"), [{"id": "1"}])
         self.assertEqual(self.db.query("SELECT id FROM hourly_series"), [{"id": "q"}])
         self.assertEqual(len(self.db.query("SELECT * FROM river_stations")), 1)
+
+    def test_provider_flags_do_not_hide_stations_and_reload_restores_availability(self):
+        client = CatchmentClient()
+        self.addCleanup(client.close)
+        basin = Polygon([(12, 46), (14, 46), (14, 48), (12, 48)])
+        features = [{
+            "geometry": {"coordinates": coordinates},
+            "properties": {"hzbnr": sid, "name": "Gauge", "aufgelassen": "2020"},
+        } for sid, coordinates in (
+            ("1", [13, 47]), ("2", [12, 47]), ("3", [15, 47]), ("4", []),
+        )]
+        weather = [weather_station(i)["metadata"] for i in (1, 2)]
+        weather[0]["is_active"] = False
+        del weather[1]["is_active"]
+        self.db.save_stations([station(), weather_station()])
+        self.db.apply_selection(["1", "geosphere:1"])
+        self.db.execute("UPDATE stations SET closed=true, catalog_available=false")
+        self.db.execute("""
+            INSERT INTO discovery_runs
+                (id, started_at, status, river_id, catalog_version)
+            VALUES ('previous', '2024-01-01', 'success', 'gail', 4)
+        """)
+        with (patch.object(client, "catchment", return_value=basin),
+              patch.object(client, "get", return_value=Mock(json=lambda: {
+                  "features": features, "numberMatched": len(features),
+              })),
+              patch.object(client.weather, "metadata", return_value={"stations": weather})):
+            manager = DiscoveryManager(self.db, CatchmentClient)
+            with patch.object(manager, "client_factory", return_value=client):
+                self.assertTrue(manager._begin_discovery("gail", background=False, automatic=True))
+        self.assertEqual({s["id"] for s in self.db.catchment_stations()},
+                         {"1", "2", "geosphere:1", "geosphere:2"})
+        self.assertEqual(self.db.selected_station_ids(), ["1", "geosphere:1"])
+        self.assertEqual(self.db.query("SELECT closed, catalog_available FROM stations"),
+                         [{"closed": False, "catalog_available": True}] * 4)
+        self.assertEqual(self.db.query(
+            "SELECT json_extract_string(metadata, '$.aufgelassen') AS flag FROM stations WHERE id='1'"
+        ), [{"flag": "2020"}])
+        self.assertEqual(client.unavailable_station_ids, [])
 
     def test_failed_discovery_does_not_reset_catalogue(self):
         self.manager.discover_now()

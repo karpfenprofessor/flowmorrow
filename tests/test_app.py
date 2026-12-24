@@ -4,6 +4,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from dash import no_update
+
 from flowmorrow.app import create_app
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import DiscoveryManager
@@ -88,3 +90,25 @@ class AppLayoutTests(unittest.TestCase):
             with patch.object(self.manager, "reload_stations") as reload:
                 actions("isel", 1, 1, 0, result[3])
             reload.assert_called_once_with("gail")
+
+    def test_discovery_log_polling_preserves_manual_open_and_close(self):
+        self.db.execute("""
+            INSERT INTO discovery_runs (id, started_at, status, river_id)
+            VALUES ('reload', '2024-01-01', 'running', 'gail')
+        """)
+        self.db.log_discovery("reload", "Discovering stations")
+        refresh = callback(self.app, "stations-data.data")
+        # A newly requested reload opens the log once.
+        result = refresh(0, None, "gail", [], None, 1)
+        self.assertIs(result[4], True)
+        # Neither polling nor completion overrides a user's open/closed choice.
+        result = refresh(1, None, "gail", [], "reload", 1)
+        self.assertIs(result[4], no_update)
+        self.db.execute("UPDATE discovery_runs SET status='success' WHERE id='reload'")
+        result = refresh(2, None, "gail", [], "reload", 1)
+        self.assertIs(result[4], no_update)
+        # Automatic discovery does not force the log open, but manual opening sticks.
+        result = refresh(0, None, "gail", [], None, 0)
+        self.assertIs(result[4], False)
+        result = refresh(1, None, "gail", [], "reload", 0)
+        self.assertIs(result[4], no_update)

@@ -5,7 +5,7 @@ from flowmorrow.providers.geosphere import GeosphereClient
 
 
 class CatchmentClient(EhydClient):
-    catalog_version = 4
+    catalog_version = 5
 
     def __init__(self):
         super().__init__()

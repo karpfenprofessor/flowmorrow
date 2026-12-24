@@ -108,13 +108,11 @@ class EhydClient:
                 if not basin.covers(Point(lon, lat)):
                     continue
                 p = feature["properties"]
-                if p.get("aufgelassen") is not None:
-                    self.unavailable_station_ids.append(str(p["hzbnr"]))
-                    continue
                 stations.append({
                     "id": str(p["hzbnr"]), "name": p["name"],
                     "watercourse": p.get("gewaesser", ""),
-                    "lon": lon, "lat": lat, "closed": p.get("aufgelassen") is not None,
+                    # Provider closure status stays in metadata, not catalogue eligibility.
+                    "lon": lon, "lat": lat, "closed": False,
                     "metadata": p,
                 })
             offset += len(features)

@@ -28,6 +28,9 @@ The main menu and the active tab’s submenu stay below the header as you scroll
 opens on startup. Choose **Gail** or **Isel** to discover eHYD water stations and
 GeoSphere weather stations, including tributaries. Discovery fetches station
 metadata and the catchment boundary, **not measurement listings or readings**.
+Stations inside or on the catchment boundary are included even when eHYD marks
+them closed or GeoSphere marks them inactive (or omits the active flag). These
+provider flags remain in station metadata; stations without coordinates are skipped.
 
 The map is followed by independently collapsible **Water Stations** and
 **Weather Stations** tables. Checkboxes save one selection per river for
