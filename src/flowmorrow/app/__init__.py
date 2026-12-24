@@ -17,7 +17,7 @@ from flowmorrow.app.stations import (
 )
 from flowmorrow.app.views import (
     PARAMETERS,
-    chart, station_map, station_map_panel, restore_map_overlay,
+    chart, station_map,
 )
 from flowmorrow.formatting import measurement_label
 from flowmorrow.storage.database import Database
@@ -64,7 +64,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
         ], className="app-header"),
         dcc.Tabs(id="main-tabs", value="historical", mobile_breakpoint=0, children=[
             dcc.Tab(label="Historical Measurements", value="historical", children=[
-                dcc.Tabs(id="historical-tabs", value="hourly", mobile_breakpoint=0,
+                dcc.Tabs(id="historical-tabs", value="catchment-area", mobile_breakpoint=0,
                          parent_className="model-subtabs", children=[
                     dcc.Tab(label="Daily", value="daily", children=[
                         html.Main([
@@ -114,7 +114,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
                                     ], className="log-output", role="log", **{"aria-live": "polite"}),
                                 ], id="sync-log-panel", className="log-panel", open=False, key="no-sync"),
                             ], className="panel station-panel"),
-                            station_map_panel(map_builder=station_map),
                             html.Section([
                                 html.H2("Chart viewer"),
                                 html.P("Choose a measurement and date range to view stored data for checked "
@@ -153,7 +152,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
                             ], id="sync-history-panel", className="panel history-panel", open=False),
                         ], className="content-grid"),
                     ], className="model-subtab", selected_className="model-subtab--selected"),
-                    dcc.Tab(label="Hourly", value="hourly", children=[hourly.layout(station_map)],
+                    dcc.Tab(label="Hourly", value="hourly", children=[hourly.layout()],
                             className="model-subtab", selected_className="model-subtab--selected"),
                     dcc.Tab(label="Catchment Area", value="catchment-area",
                             children=[catchment_area.layout()],
@@ -184,7 +183,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
             html.Span("Hourly", className="frequency-hourly"),
         ], id="model-frequency-toggle", className="model-frequency-toggle",
             n_clicks=0, type="button", role="switch",
-            title="Frequency for model preparation, training and the default Historical Measurements subtab",
+            title="Frequency for model preparation and training; switch Daily/Hourly within Historical Measurements",
             **{"aria-label": "Hourly frequency for model preparation, training and Historical Measurements",
                 "aria-checked": "true", "data-frequency": "hourly"}),
         dcc.Store(id="sync-request"),
@@ -218,10 +217,12 @@ def create_app(database=None, sync_manager=None) -> Dash:
         Input("model-frequency-toggle", "data-frequency"),
     )
     def historical_default(main_tab, frequency):
-        # Manual subtab choices do not change the default; apply it on entry.
         if main_tab != "historical":
             return no_update
-        return "hourly" if frequency == "hourly" else "daily"
+        # Enter on Catchment Area; explicit frequency changes still open Daily/Hourly.
+        if ctx.triggered_id == "model-frequency-toggle":
+            return "hourly" if frequency == "hourly" else "daily"
+        return "catchment-area"
 
     @app.callback(
         Output("sync-log-panel", "open"), Output("sync-log-panel", "key"),
@@ -444,20 +445,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
         except Exception as exc:
             return f"Could not save selection: {exc}. Wait for the current operation and retry."
 
-    @app.callback(Output("station-map", "figure"),
-                  Input("stations-data", "data"), Input("sync-stations-table", "selected_row_ids"),
-                  Input("river-selector", "value"),
-                  Input("weather-stations-table", "selected_row_ids"),
-                  Input("selection-status", "children"), Input("weather-selection-status", "children"),
-                  Input("sync-poll", "n_intervals"), Input("sync-request", "data"),
-                  State("station-map", "relayoutData"))
-    def update_map(stations, selected, river, weather_selected=None, _water_status=None, _weather_status=None,
-                   _ticks=None, _request=None, relayout=None):
-        stations = [s for s in stations if s["river_id"] == river]
-        # Render the saved selection, never an invalid or rejected checkbox edit.
-        return restore_map_overlay(
-            cached_station_map(stations, database.enabled_ids(river), river), relayout)
-
     @app.callback(Output("chart-dates", "start_date"), Output("chart-dates", "end_date"),
                   Input("latest-discharge-date", "data"))
     def latest_range(latest):
@@ -484,7 +471,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
     register_preparation_callbacks(app, database)
     training.register_callbacks(app, database)
     evaluation.register_callbacks(app, database)
-    hourly.register_callbacks(app, database, cached_station_map, manager)
-    catchment_area.register_callbacks(app, database)
+    hourly.register_callbacks(app, database, manager)
+    catchment_area.register_callbacks(app, database, cached_station_map)
     weather.register_callbacks(app, database)
     return app

@@ -541,21 +541,12 @@ class WeatherStorageTests(unittest.TestCase):
         self.assertIs(result, no_update)
         self.assertEqual(self.db.enabled_ids(), ["geosphere:1"])
 
-    def test_weather_map_and_chart_are_connected_to_the_new_table(self):
+    def test_weather_chart_is_connected_to_the_daily_table(self):
         self.manager.apply_selection(["geosphere:1"])
         self.manager.sync_now()
         app = create_app(self.db, self.manager)
         self.assertEqual(find(app.layout, "chart-dates").end_date, "2024-01-03")
         stations = self.db.stations()
-        figure = self.callback(app, "station-map.figure")(
-            stations, [], "gail", ["gail:geosphere:1"])
-        weather = next(trace for trace in figure.data if trace.name == "Weather · selected")
-        self.assertEqual(list(weather.customdata), ["geosphere:1"])
-        station = next(s for s in stations if s["id"] == "geosphere:1")
-        self.assertEqual(weather.text[0], (
-            f"Name: {station['name']}<br>ID: geosphere:1"
-            f"<br>Status: {station['status']}"
-        ))
         result, _label = self.callback(app, "discharge-chart.figure")(
             [], "precipitation", "2024-01-01", "2024-01-03",
             {"river": "gail", "latest": "2024-01-03"}, stations, "gail", ["gail:geosphere:1"])

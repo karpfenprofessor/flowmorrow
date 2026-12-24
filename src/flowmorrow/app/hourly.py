@@ -1,4 +1,4 @@
-"""Hourly file import, saved measurement summaries, selections and map."""
+"""Hourly file import, saved measurement summaries and selections."""
 
 from uuid import uuid4
 from threading import Lock
@@ -9,12 +9,11 @@ from flowmorrow.app.stations import (
     daily_measurement_fields, selected_station_ids, station_measurement_fields,
     station_rows, station_table_layout,
 )
-from flowmorrow.app.views import station_map, station_map_panel, restore_map_overlay
 from flowmorrow.hourly import HourlyImporter
 from flowmorrow.hourly_weather import HourlyWeatherDownloader
 
 
-def layout(map_builder=station_map):
+def layout():
     return html.Main([
         dcc.Store(id="hourly-import-result"),
         dcc.Store(id="hourly-weather-result"),
@@ -71,7 +70,6 @@ def layout(map_builder=station_map):
             station_table_layout(weather=True, table_id="hourly-weather-stations-table",
                                  hourly=True),
         ], className="panel station-panel"),
-        station_map_panel("hourly-station-map", map_builder, "panel station-panel"),
     ], className="content-grid hourly-grid")
 
 
@@ -83,7 +81,7 @@ def _table_outputs(stations):
     return (*water, *weather)
 
 
-def register_callbacks(app, database, map_builder=station_map, sync_manager=None):
+def register_callbacks(app, database, sync_manager=None):
     importer = HourlyImporter(database)
     downloader = HourlyWeatherDownloader(
         database, sync_manager.guard if sync_manager is not None else Lock())
@@ -154,8 +152,9 @@ def register_callbacks(app, database, map_builder=station_map, sync_manager=None
         Input("river-selector", "value"),
         Input("hourly-import-result", "data"),
         Input("hourly-weather-result", "data"),
+        Input("historical-tabs", "value"),
     )
-    def update_tables(_stations, river, _result=None, _weather=None):
+    def update_tables(_stations, river, _result=None, _weather=None, _tab=None):
         return _table_outputs(database.hourly_stations(river))
 
     @app.callback(
@@ -197,21 +196,3 @@ def register_callbacks(app, database, map_builder=station_map, sync_manager=None
             return ""
         except Exception as exc:
             return f"Could not save selection: {exc}."
-
-    @app.callback(
-        Output("hourly-station-map", "figure"),
-        Input("stations-data", "data"),
-        Input("river-selector", "value"),
-        Input("hourly-selection-status", "children"),
-        Input("hourly-weather-selection-status", "children"),
-        Input("sync-poll", "n_intervals"),
-        Input("sync-request", "data"),
-        State("hourly-station-map", "relayoutData"),
-    )
-    def update_map(_stations, river, _water_status=None, _weather_status=None,
-                   _ticks=None, _request=None, relayout=None):
-        stations = [{**s, "measurement_details": False}
-                    for s in database.hourly_stations(river)]
-        return restore_map_overlay(
-            map_builder(stations, [s["id"] for s in stations if s["sync_enabled"]], river),
-            relayout)

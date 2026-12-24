@@ -18,11 +18,15 @@ class StationMapTests(unittest.TestCase):
         figure = station_map([dict(station(), status="active")], [], boundary=boundary)
         menu = figure.layout.updatemenus[0]
         self.assertEqual(menu.active, 0)
+        self.assertEqual((menu.x, menu.y, menu.xanchor, menu.yanchor),
+                         (0.99, 0.99, "right", "top"))
         self.assertEqual(menu.buttons[0].label, "OpenTopoMap")
         self.assertEqual(menu.buttons[1].label, "OpenTopoMap + API Catchment Area")
         self.assertFalse(figure.layout.map.layers)
         layers = menu.buttons[1].args[0]["map.layers"]
         self.assertEqual([layer["type"] for layer in layers], ["fill", "line"])
+        self.assertEqual([layer["color"] for layer in layers], ["#ec4899", "#9333ea"])
+        self.assertEqual([layer["opacity"] for layer in layers], [0.14, 0.9])
         self.assertTrue(all(layer["source"] == boundary and layer["below"] == "traces"
                             for layer in layers))
         self.assertEqual(len(figure.data), 1)
@@ -59,14 +63,14 @@ class StationMapTests(unittest.TestCase):
         before = station_map(stations, [])
         after = station_map(stations, ["1", "geosphere:1"])
         self.assertEqual(sum(len(trace.lat) for trace in before.data), 4)
-        self.assertTrue(all(trace.marker.color == "#9ca3af" and trace.marker.size == 10
+        self.assertTrue(all(trace.marker.color == "#dc2626" and trace.marker.size == 10
                             for trace in before.data))
         # All stations share a location. Draw selected markers last so they stay visible.
         markers = [(trace.customdata[0], trace.marker.color, trace.marker.size)
                    for trace in after.data]
         self.assertEqual(sum(len(trace.lat) for trace in after.data), len(stations))
         self.assertEqual(markers, [
-            ("2", "#9ca3af", 10), ("geosphere:2", "#9ca3af", 10),
+            ("2", "#dc2626", 10), ("geosphere:2", "#dc2626", 10),
             ("1", "#0072B2", 14), ("geosphere:1", "#9333EA", 14),
         ])
         self.assertTrue(all(trace.marker.symbol == "circle" for trace in after.data))
@@ -76,8 +80,14 @@ class StationMapTests(unittest.TestCase):
 
     def test_map_legend_explains_the_selection_states(self):
         panel = station_map_panel()
+        self.assertEqual(panel.children[0].children, "Catchment Area Map")
+        graph = next(child for child in panel.children if getattr(child, "id", None) == "station-map")
+        self.assertEqual(graph.config, {"displayModeBar": False})
         legend = next(child for child in panel.children
                       if child.to_plotly_json()["props"].get("aria-label") == "Station map legend")
         self.assertEqual([entry.children[1] for entry in legend.children], [
-            "Water · selected", "Weather · selected", "Not selected · either type",
+            "Water · selected", "Weather · selected",
+            "Water · not selected", "Weather · not selected",
         ])
+        self.assertEqual([entry.children[0].style["backgroundColor"] for entry in legend.children],
+                         ["#0072B2", "#9333EA", "#dc2626", "#dc2626"])

@@ -26,19 +26,29 @@ The main menu and the active tab’s submenu stay below the header as you scroll
 
 Open **Historical Measurements → Daily** for station
 controls and charts. **Hourly** shows the same water and weather station
-catalogues and map, with independent saved checkboxes per river. Click **Import
+catalogues, with independent saved checkboxes per river. Click **Import
 Hourly Data** at the top of Hourly to import local discharge files into DuckDB;
 Daily selections and data are never shown in Hourly.
-**Catchment Area** shows the hourly water station catalogue in a read-only table
-with the same columns and stored coverage as Hourly. The same **Reload Available
-Stations in Catchment Area** panel found on Daily appears above the table, with
-reload confirmation and the discovery log. The table itself does not change
-station selections or download measurements.
-Both station maps show only the station name, ID and status in tooltips.
-The **Daily / Hourly** toggle at the right of the **Model** main-menu tab sets
-which historical subtab opens when you enter Historical Measurements (and switches
-it immediately if already open). You can still choose any historical subtab
-manually without changing this default. The toggle starts on Hourly on page load;
+**Catchment Area** starts with the same **Reload Available Stations in Catchment
+Area** panel found on Daily, with reload confirmation and the discovery log.
+The **Catchment Area Map** follows, showing water and weather stations with
+Hourly's saved selection colours; change those selections in either tab's tables.
+Below the map, separate **Water Stations** and **Weather Stations** panels show
+hourly catalogues with the same columns, checkboxes and stored coverage as Hourly.
+Both panels start collapsed; click each heading to expand or collapse it
+independently. Checkbox changes save immediately for the selected river and share
+Hourly's selections, without changing Daily selections, downloading measurements
+or deleting stored data.
+The map uses a translucent pink catchment fill with a purple outline. Unselected
+water and weather stations are red; selected weather
+stations are purple and selected water stations are blue.
+The map shows only the station name, ID and status in tooltips. It is available
+only in Catchment Area; Daily and Hourly retain their other controls.
+**Catchment Area** opens on startup and whenever you enter Historical Measurements.
+The **Daily / Hourly** toggle at the right of the **Model** main-menu tab switches
+to the corresponding historical subtab when used within Historical Measurements.
+You can still choose any historical subtab manually.
+The toggle starts on Hourly on page load;
 it also selects the frequency used in **Model → Preparation**. Switching it does
 not prepare data or change saved snapshots. Training is not yet implemented.
 
@@ -65,7 +75,7 @@ fails, discovery uses the last valid saved boundary and reports this in its log;
 without a valid snapshot, boundary discovery fails as before. Reload does not
 delete saved boundaries.
 
-Both Daily and Hourly station maps have a dropdown inside the map:
+The Catchment Area Map has a dropdown in its upper-right corner, without a Plotly toolbar:
 **OpenTopoMap** (default) or **OpenTopoMap + API Catchment Area**, which outlines
 and lightly shades the saved boundary behind station markers. Before the first
 successful boundary fetch, the dropdown indicates that no boundary is saved.

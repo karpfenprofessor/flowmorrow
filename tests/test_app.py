@@ -142,7 +142,7 @@ class AppLayoutTests(unittest.TestCase):
         self.assertIn("Historical Measurements", props["aria-label"])
         self.assertEqual(find(app.layout, "main-tabs").children[1].label, "Model")
 
-    def test_frequency_toggle_changes_default_without_selecting_main_tab(self):
+    def test_catchment_entry_default_and_explicit_frequency_switching(self):
         from dash import no_update
 
         app = self.app()
@@ -153,7 +153,13 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(toggle(1, "daily"), ("hourly", "true"))
         self.assertEqual(toggle(2, "hourly"), ("daily", "false"))
         for frequency in ("daily", "hourly"):
-            self.assertEqual(default("historical", frequency), frequency)
+            for trigger in (None, "main-tabs"):
+                with patch("flowmorrow.app.ctx") as context:
+                    context.triggered_id = trigger
+                    self.assertEqual(default("historical", frequency), "catchment-area")
+            with patch("flowmorrow.app.ctx") as context:
+                context.triggered_id = "model-frequency-toggle"
+                self.assertEqual(default("historical", frequency), frequency)
             self.assertIs(default("model", frequency), no_update)
             self.assertIs(default("forecast", frequency), no_update)
         inputs = app.callback_map["historical-tabs.value"]["inputs"]
@@ -165,19 +171,19 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(historical.value, "historical")
         (subtabs,) = historical.children
         self.assertEqual(subtabs.id, "historical-tabs")
-        self.assertEqual(subtabs.value, "hourly")
+        self.assertEqual(subtabs.value, "catchment-area")
         self.assertEqual([(tab.label, tab.value) for tab in subtabs.children],
                          [("Daily", "daily"), ("Hourly", "hourly"),
                           ("Catchment Area", "catchment-area")])
         daily = subtabs.children[0]
         for component_id in ("refresh-stations", "discovery-log-panel", "sync-button",
                              "sync-stations-table", "weather-stations-table", "sync-log-panel",
-                             "station-map", "parameter-selector", "chart-dates",
+                             "parameter-selector", "chart-dates",
                              "discharge-chart", "sync-history-panel"):
             self.assertIsNotNone(find(daily, component_id))
         hourly = subtabs.children[1]
         for component_id in ("hourly-water-stations-table", "hourly-weather-stations-table",
-                             "hourly-station-map", "hourly-selection-status",
+                             "hourly-selection-status",
                              "hourly-weather-selection-status"):
             self.assertIsNotNone(find(hourly, component_id))
         self.assertIsNone(find(hourly, "sync-stations-table"))
@@ -185,10 +191,17 @@ class AppLayoutTests(unittest.TestCase):
         self.assertEqual(find(hourly, "hourly-water-stations-table").row_selectable, "multi")
         self.assertEqual(find(hourly, "hourly-weather-stations-table").row_selectable, "multi")
         catchment = subtabs.children[2]
+        self.assertIsNone(find(daily, "station-map"))
+        self.assertIsNone(find(hourly, "hourly-station-map"))
+        self.assertNotIn("station-map.figure", app.callback_map)
+        self.assertNotIn("hourly-station-map.figure", app.callback_map)
+        self.assertIsNotNone(find(catchment, "catchment-area-station-map"))
         self.assertIsNotNone(find(catchment, "catchment-area-water-stations-table"))
+        self.assertIsNotNone(find(catchment, "catchment-area-weather-stations-table"))
         self.assertIsNone(find(catchment, "hourly-water-stations-table"))
         self.assertIsNone(find(catchment, "hourly-weather-stations-table"))
-        self.assertEqual(find(catchment, "catchment-area-water-stations-table").row_selectable, False)
+        self.assertEqual(find(catchment, "catchment-area-water-stations-table").row_selectable, "multi")
+        self.assertEqual(find(catchment, "catchment-area-weather-stations-table").row_selectable, "multi")
 
     def test_model_menu_has_preparation_training_and_evaluation(self):
         app = self.app()
