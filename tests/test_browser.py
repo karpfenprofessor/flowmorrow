@@ -91,6 +91,12 @@ class BrowserTests(unittest.TestCase):
                         expect(page.locator("#hourly-station-map")).to_be_visible()
                         expect(page.locator("#sync-stations-table")).to_have_count(0)
                         expect(page.locator(".content-grid")).to_have_count(1)
+                        catchment_tab = submenu.locator(".tab").filter(has_text="Catchment Area")
+                        open_tab(page, catchment_tab)
+                        expect(catchment_tab).to_have_class(
+                            re.compile(r"\bmodel-subtab--selected\b"))
+                        expect(page.locator("#catchment-area-water-stations-table")).to_be_visible()
+                        expect(page.locator("#hourly-water-stations-table")).to_have_count(0)
                         open_tab(page, daily_tab)
                         expect(page.locator("#sync-stations-table")).to_be_visible()
                         forecast = page.locator("#main-tabs .tab").filter(has_text="Forecast")

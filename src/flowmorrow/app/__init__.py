@@ -7,7 +7,8 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from flowmorrow import __version__
 from flowmorrow.app.history import duration, history_view
-from flowmorrow.app import evaluation, hourly, training, weather
+from flowmorrow.app import catchment_area, evaluation, hourly, training, weather
+from flowmorrow.app.discovery import discovery_panel
 from flowmorrow.app.preparation import (
     layout as preparation_layout, register_callbacks as register_preparation_callbacks,
 )
@@ -59,27 +60,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
                          parent_className="model-subtabs", children=[
                     dcc.Tab(label="Daily", value="daily", children=[
                         html.Main([
-                            html.Section([
-                                html.P([
-                                    "Find eHYD water stations and GeoSphere weather stations in the selected "
-                                    "catchment, including tributaries, and list their measurements. This does not download "
-                                    "measurements. All stations start unchecked.",
-                                    html.Br(),
-                                    html.Strong("Reload rebuilds this catchment's station links: "),
-                                    "after confirmation, discovered memberships, selections and discovery logs "
-                                    "are reset. Shared stations, measurements, raw archives and sync history are retained. "
-                                    "Manual memberships are retained. Failed discovery can be retried with Reload.",
-                                ], className="reload-description"),
-                                html.Button("Reload Available Stations in Catchment Area",
-                                            id="refresh-stations", n_clicks=0, className="reload-button"),
-                                html.Details([
-                                    html.Summary("Discovery log"),
-                                    html.Div(id="discovery-status", hidden=True),
-                                    html.Pre(id="discovery-log", children="",
-                                             role="log", **{"aria-live": "polite"}),
-                                ], id="discovery-log-panel", className="log-panel",
-                                    open=False, hidden=True, key="no-discovery"),
-                            ], className="panel station-panel reload-panel"),
+                            discovery_panel(),
                             html.Section([
                                 html.H2("Water Stations in the Catchment Area"),
                                 html.P("Check stations to include them in data downloads and the chart. "
@@ -165,6 +146,9 @@ def create_app(database=None, sync_manager=None) -> Dash:
                         ], className="content-grid"),
                     ], className="model-subtab", selected_className="model-subtab--selected"),
                     dcc.Tab(label="Hourly", value="hourly", children=[hourly.layout(station_map)],
+                            className="model-subtab", selected_className="model-subtab--selected"),
+                    dcc.Tab(label="Catchment Area", value="catchment-area",
+                            children=[catchment_area.layout()],
                             className="model-subtab", selected_className="model-subtab--selected"),
                 ]),
             ]),
@@ -252,8 +236,9 @@ def create_app(database=None, sync_manager=None) -> Dash:
         Input("data-confirm", "submit_n_clicks"),
         Input("data-confirm", "cancel_n_clicks"),
         State("pending-action", "data"),
+        Input("catchment-area-refresh-stations", "n_clicks"),
     )
-    def actions(river, _refresh, _sync, _submit, _cancel, pending):
+    def actions(river, _refresh, _sync, _submit, _cancel, pending, _catchment_refresh=0):
         trigger = ctx.triggered_id
         token = {"river": river, "token": uuid4().hex}
         try:
@@ -261,7 +246,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
             if trigger in (None, "river-selector"):
                 manager.start_discovery(river, automatic=True)
                 return token, False, "", None, ""
-            if trigger == "refresh-stations":
+            if trigger in ("refresh-stations", "catchment-area-refresh-stations"):
                 return (no_update, True,
                         f"Rebuild {config.label}'s discovered station links and reset its selections "
                         "and discovery logs? Shared stations, measurements, CSVs and sync history "
@@ -300,9 +285,10 @@ def create_app(database=None, sync_manager=None) -> Dash:
         State("discovery-log-run", "data"),
         State("refresh-stations", "n_clicks"),
         State("sync-history-data", "data"),
+        State("catchment-area-refresh-stations", "n_clicks"),
     )
     def refresh(_ticks, _request, river, previous_stations, previous_latest, previous_discovery,
-                 reload_clicks, previous_history=None):
+                 reload_clicks, previous_history=None, catchment_reload_clicks=0):
         # Retry automatic startup after another river's worker releases the guard.
         # A recorded discovery failure still requires explicit Reload.
         if _request and _request.get("river") == river:
@@ -369,7 +355,8 @@ def create_app(database=None, sync_manager=None) -> Dash:
         log = "\n".join(f"{e['created_at'][:19]} UTC  {e['message']}" for e in events)
         latest_date = {"river": river, "latest": database.default_range(river)[1]}
         changed = stations != previous_stations
-        open_log = bool(reload_clicks and discovery_id and discovery_id != previous_discovery)
+        open_log = bool((reload_clicks or catchment_reload_clicks)
+                        and discovery_id and discovery_id != previous_discovery)
         # A new key reopens native <details> even if the user collapsed the
         # previous run without changing React's last rendered `open` property.
         return (stations if changed else no_update,
@@ -486,5 +473,6 @@ def create_app(database=None, sync_manager=None) -> Dash:
     training.register_callbacks(app, database)
     evaluation.register_callbacks(app, database)
     hourly.register_callbacks(app, database, station_map, manager)
+    catchment_area.register_callbacks(app, database)
     weather.register_callbacks(app, database)
     return app

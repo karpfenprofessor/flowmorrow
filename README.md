@@ -29,10 +29,15 @@ controls and charts. **Hourly** shows the same water and weather station
 catalogues and map, with independent saved checkboxes per river. Click **Import
 Hourly Data** at the top of Hourly to import local discharge files into DuckDB;
 Daily selections and data are never shown in Hourly.
+**Catchment Area** shows the hourly water station catalogue in a read-only table
+with the same columns and stored coverage as Hourly. The same **Reload Available
+Stations in Catchment Area** panel found on Daily appears above the table, with
+reload confirmation and the discovery log. The table itself does not change
+station selections or download measurements.
 Both station maps show only the station name, ID and status in tooltips.
 The **Daily / Hourly** toggle at the right of the **Model** main-menu tab sets
 which historical subtab opens when you enter Historical Measurements (and switches
-it immediately if already open). You can still choose either historical subtab
+it immediately if already open). You can still choose any historical subtab
 manually without changing this default. The toggle starts on Hourly on page load;
 it also selects the frequency used in **Model → Preparation**. Switching it does
 not prepare data or change saved snapshots. Training is not yet implemented.
