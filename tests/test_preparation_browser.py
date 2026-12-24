@@ -10,9 +10,8 @@ import plotly.graph_objects as go
 
 from flowmorrow.app import create_app
 from flowmorrow.storage.database import Database
-from flowmorrow.sync import SyncManager
-from test_history import series, station
-from test_weather import weather_station
+from flowmorrow.sync import DiscoveryManager
+from helpers import seed_series, series, station, weather_station
 
 
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
@@ -26,34 +25,26 @@ class PreparationBrowserTests(unittest.TestCase):
             db = Database(directory)
             self.addCleanup(db.close)
             db.save_stations([station("1"), weather_station(1), weather_station(2)], "gail")
-            daily = series("1")
-            level = {**daily, "id": "level", "parameter": "water_level", "unit": "cm"}
-            db.save_series("1", [daily, level])
+            discharge = series("1")
+            level = {**discharge, "id": "level", "parameter": "water_level", "unit": "cm"}
+            seed_series(db, "1", [discharge, level])
             for index in (1, 2):
-                db.save_series(f"geosphere:{index}", [{
-                    **daily, "id": f"rain-{index}", "station_id": f"geosphere:{index}",
+                seed_series(db, f"geosphere:{index}", [{
+                    **discharge, "id": f"rain-{index}", "station_id": f"geosphere:{index}",
                     "parameter": "precipitation", "unit": "mm",
                 }])
             db.apply_selection(["1", "geosphere:1", "geosphere:2"], "gail")
-            db.apply_hourly_selection(["1"], "gail")
-            db.execute("""
-                INSERT INTO hourly_series (id, station_id, parameter, unit, time_basis)
-                VALUES ('hourly-q', '1', 'discharge', 'm³/s', 'UTC');
-                INSERT INTO hourly_observations (series_id, observed_at, value) VALUES
-                    ('hourly-q', '2024-01-03 00:00:00', 1),
-                    ('hourly-q', '2024-01-03 02:00:00', 3);
-            """)
-            for sid, values in ((daily["id"], (0, None, 5)), ("level", (10, 20, 30)),
+            for sid, values in ((discharge["id"], (0, None, 5)), ("level", (10, 20, 30)),
                                 ("rain-1", (1, 2, 3)), ("rain-2", (4, 5, 6))):
                 for day, value in enumerate(values, 1):
-                    db.execute("INSERT INTO observations (series_id, day, value) VALUES (?, ?, ?)",
+                    db.execute("INSERT INTO hourly_observations (series_id, observed_at, value) VALUES (?, ?, ?)",
                                [sid, f"2024-01-{day:02}", value])
-            manager = SyncManager(db)
+            manager = DiscoveryManager(db)
             with (patch.object(manager, "start_discovery", return_value=None),
                   patch("flowmorrow.app.station_map", return_value=go.Figure())):
                 app = create_app(db, manager)
                 # Persist after startup: the viewer must not rely on its empty startup cache.
-                db.prepare_measurements([daily["id"], "level", "rain-1", "rain-2"])
+                db.prepare_measurements([discharge["id"], "level", "rain-1", "rain-2"])
                 server = make_server("127.0.0.1", 0, app.server, threaded=True)
                 thread = Thread(target=server.serve_forever, daemon=True)
                 thread.start()
@@ -69,7 +60,7 @@ class PreparationBrowserTests(unittest.TestCase):
                         errors = []
                         page.on("pageerror", lambda error: errors.append(str(error)))
                         page.goto(f"http://127.0.0.1:{server.server_port}")
-                        page.locator("#model-frequency-toggle").click()
+                        expect(page.locator("#model-frequency-toggle")).to_have_count(0)
                         page.get_by_text("Model", exact=True).click()
                         expect(page.locator("#preparation-chart-coverage")).to_contain_text(
                             "4 measurements", timeout=20000)
@@ -98,14 +89,14 @@ class PreparationBrowserTests(unittest.TestCase):
                         dates.nth(0).press("Tab")
                         page.wait_for_function("""() => {
                             const graph = document.querySelector('#preparation-chart .js-plotly-plot');
-                            return graph?.data.length === 4 && graph.data.every(t => t.x.length === 2);
+                            return graph?.data.length === 4 && graph.data.every(t => t.x.length === 25);
                         }""")
                         page.locator("#preparation-chart-reset-dates").click()
                         expect(dates.nth(0)).to_have_value("2024-01-01")
                         expect(dates.nth(1)).to_have_value("2024-01-03")
                         page.wait_for_function("""() => {
                             const graph = document.querySelector('#preparation-chart .js-plotly-plot');
-                            return graph?.data.length === 4 && graph.data.every(t => t.x.length === 3);
+                            return graph?.data.length === 4 && graph.data.every(t => t.x.length === 49);
                         }""")
                         # Reset must also clear interactive zoom when picker dates are unchanged.
                         page.evaluate("""async () => {
@@ -133,14 +124,13 @@ class PreparationBrowserTests(unittest.TestCase):
                         expect(page.locator("#preparation-chart-coverage")).to_contain_text(
                             "4 measurements", timeout=20000)
                         page.reload()
-                        page.locator("#model-frequency-toggle").click()
                         page.get_by_text("Model", exact=True).click()
                         expect(page.locator("#preparation-chart-coverage")).to_contain_text(
                             "4 measurements", timeout=20000)
                         choose("right", "Station 1")
                         # Exercise the real preparation button and final polling refresh.
                         table = page.locator("#preparation-measurements")
-                        table.locator("tr").filter(has_text="Daily mean water level").get_by_role(
+                        table.locator("tr").filter(has_text="Water level").get_by_role(
                             "checkbox").check()
                         page.locator("#preparation-start").click()
                         expect(page.locator("#preparation-chart-coverage")).to_contain_text(
@@ -148,32 +138,19 @@ class PreparationBrowserTests(unittest.TestCase):
                         page.wait_for_function("""() => {
                             const graph = document.querySelector('#preparation-chart .js-plotly-plot');
                             return graph?.data.length === 1
-                                 && graph.data.every(t => t.name.includes('water level'));
+                                 && graph.data.every(t => t.name.includes('Water level'));
                          }""")
-                        # The toggle switches the actual input table and saved snapshot.
-                        page.locator("#model-frequency-toggle").click()
-                        expect(table).to_contain_text("hourly")
-                        expect(table).not_to_contain_text("Daily mean water level")
-                        expect(page.locator("#preparation-chart-coverage")).to_contain_text(
-                            "No prepared dataset")
-                        table.get_by_role("checkbox").last.check()
-                        page.locator("#preparation-start").click()
                         expect(page.locator("#preparation-result")).to_contain_text("Hourly")
                         expect(page.locator("#preparation-run-status")).to_have_text(
                             "Complete", timeout=20000)
-                        choose("right", "Station 1")
                         page.wait_for_function("""() => {
                             const graph = document.querySelector('#preparation-chart .js-plotly-plot');
-                            return graph?.data.length === 1 && graph.data[0].x.length === 3
+                            return graph?.data.length === 1 && graph.data[0].x.length === 49
                                 && graph.data[0].y[1] === null
                                 && graph.data[0].hovertemplate.includes('%H:%M')
                                 && graph.layout.xaxis.title.text.includes('UTC');
                         }""")
-                        self.assertEqual(db.prepared_summary()["row_count"], 3)
-                        self.assertEqual(db.prepared_summary("gail", "hourly")["row_count"], 3)
-                        page.locator("#model-frequency-toggle").click()
-                        expect(table).to_contain_text("Daily mean water level")
-                        expect(page.locator("#preparation-result")).to_contain_text("Daily")
+                        self.assertEqual(db.prepared_summary()["row_count"], 49)
                         expect(page.locator("#preparation-chart-coverage")).to_contain_text(
                             "1 measurements")
                         river = page.locator("#river-selector input")

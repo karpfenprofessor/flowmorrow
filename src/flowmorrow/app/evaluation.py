@@ -181,7 +181,7 @@ def register_callbacks(app, database):
         Output("evaluation-model-status", "children"),
         Output("evaluation-model", "options"), Output("evaluation-model", "value"),
         Output("evaluation-model", "disabled"),
-        Input("river-selector", "value"), Input("model-frequency-toggle", "data-frequency"),
+        Input("river-selector", "value"),
         Input("main-tabs", "value"), Input("model-tabs", "value"),
         Input("evaluation-target", "value"), Input("training-poll", "n_intervals"),
         Input("preparation-poll", "n_intervals"),
@@ -190,10 +190,8 @@ def register_callbacks(app, database):
         State("evaluation-context", "data"),
         Input("evaluation-model", "value"),
     )
-    def refresh(river, frequency, main_tab, model_tab, target, _tick, _prep_tick,
+    def refresh(river, main_tab, model_tab, target, _tick, _prep_tick,
                 _previous_clicks, _next_clicks, start_date, end_date, previous, model_id=None):
-        if frequency != "hourly":
-            return [], None, True, None, None, None, "Switch to Hourly to evaluate a model.", [], None, True
         if main_tab != "model" or model_tab != "evaluation":
             return (no_update,) * 10
         try:
@@ -215,7 +213,7 @@ def register_callbacks(app, database):
             context = {"river": river, "target": chosen, "model_file": manifest["model_file"],
                        "configuration_id": manifest["configuration_id"],
                        "preparation_run_id": manifest["preparation_run_id"]}
-            summary = database.prepared_summary(river, "hourly")
+            summary = database.prepared_summary(river)
             context["current_preparation_run_id"] = summary["run_id"] if summary else None
             unchanged = context == previous
             direction = {"evaluation-previous": "previous", "evaluation-next": "next"}.get(ctx.triggered_id)
@@ -255,13 +253,13 @@ def register_callbacks(app, database):
         Output("evaluation-lead-chart", "figure"), Output("evaluation-metrics", "children"),
         Input("evaluation-context", "data"), Input("evaluation-dates", "start_date"),
         Input("evaluation-dates", "end_date"), Input("evaluation-chart", "clickData"),
-        Input("river-selector", "value"), Input("model-frequency-toggle", "data-frequency"),
+        Input("river-selector", "value"),
         Input("evaluation-target", "value"),
         State("evaluation-chart", "relayoutData"),
         Input("evaluation-model", "value"),
     )
-    def render(context, start, end, click, river, frequency, target, relayout=None, model_id=None):
-        if (not context or context["river"] != river or frequency != "hourly"
+    def render(context, start, end, click, river, target, relayout=None, model_id=None):
+        if (not context or context["river"] != river
                 or context["target"] != target
                 or model_id is not None and context.get("configuration_id") != model_id):
             return empty_chart("Choose a saved hourly model."), "", empty_chart("No evaluation selected."), []

@@ -24,9 +24,9 @@ def seed_snapshot(db, hours=720):
     """A published snapshot without source catalogue rows, selections or network."""
     db.execute("""
         INSERT INTO prepared_datasets
-            (river_id, frequency, run_id, created_at, first_at, last_at,
+            (river_id, run_id, created_at, first_at, last_at,
              measurement_count, step_count, row_count, missing_count, time_basis)
-        VALUES ('gail', 'hourly', 'fixture', '2024-01-01', '2024-01-01',
+        VALUES ('gail', 'fixture', '2024-01-01', '2024-01-01',
             TIMESTAMP '2024-01-01' + ? * INTERVAL '1 hour', 4, ?, ?, 0, 'UTC')
     """, [hours - 1, hours, hours * 4])
     for sid, station, name, parameter, unit, kind in [
@@ -37,14 +37,14 @@ def seed_snapshot(db, hours=720):
     ]:
         db.execute("""
             INSERT INTO prepared_measurements
-                (river_id, frequency, series_id, station_id, station_name, parameter,
+                (river_id, series_id, station_id, station_name, parameter,
                  unit, kind, valid_count, missing_count, time_basis)
-            VALUES ('gail', 'hourly', ?, ?, ?, ?, ?, ?, ?, 0, 'UTC')
+            VALUES ('gail', ?, ?, ?, ?, ?, ?, ?, 0, 'UTC')
         """, [sid, station, name, parameter, unit, kind, hours])
         db.execute("""
             INSERT INTO prepared_observations
-                (river_id, frequency, series_id, observed_at, value)
-            SELECT 'gail', 'hourly', ?, TIMESTAMP '2024-01-01' + h * INTERVAL '1 hour',
+                (river_id, series_id, observed_at, value)
+            SELECT 'gail', ?, TIMESTAMP '2024-01-01' + h * INTERVAL '1 hour',
                 CASE ? WHEN 'discharge' THEN 10 + h * 0.01 + sin(h / 10.0)
                     WHEN 'precipitation' THEN 1 ELSE 5 + sin(h / 24.0) END
             FROM range(?) t(h)
@@ -58,7 +58,7 @@ class TrainingTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.db.close)
         seed_snapshot(self.db)
-        self.summary = self.db.prepared_summary("gail", "hourly")
+        self.summary = self.db.prepared_summary("gail")
 
     def data(self, settings=None):
         summary, inputs, observations = read_snapshot(self.db, "gail", "212647", "fixture")
@@ -95,7 +95,7 @@ class TrainingTests(unittest.TestCase):
                          replaced["model_file"])
         with self.assertRaisesRegex(ValueError, "no longer available"):
             resolve_inputs(self.summary, "gail", "212647", ["unknown"])
-        self.assertEqual(self.db.prepared_summary("gail", "hourly"), self.summary)
+        self.assertEqual(self.db.prepared_summary("gail"), self.summary)
 
     def test_legacy_model_is_discovered_and_retained_when_training_another_selection(self):
         manager = TrainingManager(self.db)
@@ -116,17 +116,17 @@ class TrainingTests(unittest.TestCase):
     def test_measurement_picker_defaults_preserves_and_resets_with_scope(self):
         app = create_app(self.db)
         picker = self.callback(app, "training-measurements.options")
-        context = {"river": "gail", "frequency": "hourly", "summary": self.summary}
+        context = {"river": "gail", "summary": self.summary}
         options, values, scope = picker(context, "212647", None, [])
         self.assertEqual(set(values), {"upstream", "rain", "temp"})
         self.assertEqual(picker(context, "212647", scope, ["rain"])[1], ["rain"])
         self.assertEqual(picker(context, "212613", scope, ["rain"])[1], ["temp", "rain"])
         start = self.callback(app, "training-request.data")
         with patch.object(app.flowmorrow_training, "start", return_value="run") as worker:
-            request, error = start(1, "gail", "hourly", "212647", context, [], scope)
+            request, error = start(1, "gail", "212647", context, [], scope)
             self.assertEqual(error, "")
-            worker.assert_called_once_with("gail", "212647", "fixture", "hourly", selected_series=[])
-        self.assertEqual(start(1, "gail", "hourly", "212647", context, [], None)[0], no_update)
+            worker.assert_called_once_with("gail", "212647", "fixture", selected_series=[])
+        self.assertEqual(start(1, "gail", "212647", context, [], None)[0], no_update)
 
     def test_upstream_resolution_is_transitive_and_confluence_aware(self):
         self.assertEqual(upstream_gauges("gail", "212787"),
@@ -138,7 +138,7 @@ class TrainingTests(unittest.TestCase):
                 upstream_gauges(river, target)
 
     def test_options_and_inputs_use_prepared_snapshot_not_catalogue(self):
-        self.assertEqual(input_preview(self.summary, "gail", None, "hourly"), (False, ""))
+        self.assertEqual(input_preview(self.summary, "gail", None), (False, ""))
         self.assertEqual([o["value"] for o in target_options(self.summary, "gail")],
                          ["212613", "212647"])
         inputs = resolve_inputs(self.summary, "gail", "212647")
@@ -146,29 +146,26 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(len(inputs["weather"]), 2)
         headwater = resolve_inputs(self.summary, "gail", "212613")
         self.assertEqual(headwater["upstream"], [])
-        self.assertFalse(input_preview(self.summary, "gail", "212647", "daily")[0])
-        self.assertIn("No drainage", input_preview(None, "isel", None, "hourly")[1])
+        self.assertIn("No drainage", input_preview(None, "isel", None)[1])
 
     def test_missing_ambiguous_weather_and_timezone_validation(self):
         self.db.execute("UPDATE prepared_measurements SET valid_count=0 WHERE series_id='upstream'")
-        summary = self.db.prepared_summary("gail", "hourly")
+        summary = self.db.prepared_summary("gail")
         with self.assertRaisesRegex(ValueError, "212613"):
             resolve_inputs(summary, "gail", "212647")
         self.db.execute("UPDATE prepared_measurements SET valid_count=720")
         self.db.execute("UPDATE prepared_datasets SET time_basis='unspecified wall-clock'")
         with self.assertRaisesRegex(ValueError, "UTC"):
-            resolve_inputs(self.db.prepared_summary("gail", "hourly"), "gail", "212647")
+            resolve_inputs(self.db.prepared_summary("gail"), "gail", "212647")
         self.summary["measurements"] = [row for row in self.summary["measurements"]
                                         if row["parameter"] != "air_temperature"]
         with self.assertRaisesRegex(ValueError, "temperature"):
             resolve_inputs(self.summary, "gail", "212647")
 
-    def test_stale_snapshot_and_frequency_are_rejected(self):
+    def test_stale_snapshot_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Preparation changed"):
             read_snapshot(self.db, "gail", "212647", "old")
         manager = TrainingManager(self.db)
-        with self.assertRaisesRegex(ValueError, "Hourly"):
-            manager.start("gail", "212647", "fixture", frequency="daily")
         manager.start("gail", "212647", "stale", background=False)
         self.assertEqual(manager.snapshot("gail", "212647")["run"]["status"], "failed")
         self.assertFalse(manager.busy)
@@ -245,7 +242,7 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(manifest["preparation_run_id"], "fixture")
         self.assertEqual(manifest["inputs"]["upstream"][0]["station_id"], "212613")
         self.assertEqual(len(manifest["metrics"]["by_lead"]), 60)
-        self.assertEqual(self.db.prepared_summary("gail", "hourly"), self.summary)
+        self.assertEqual(self.db.prepared_summary("gail"), self.summary)
         self.assertEqual(before, self.db.query(
             "SELECT count(*) AS n, sum(value) AS total FROM prepared_observations"))
         self.assertEqual(booster.feature_name(), manifest["feature_columns"])
@@ -363,46 +360,41 @@ class TrainingTests(unittest.TestCase):
                 worker.join(10)
         self.assertFalse(manager.busy)
 
-    def test_ui_toggle_scope_refresh_start_and_polling(self):
+    def test_ui_scope_refresh_start_and_polling(self):
         app = create_app(self.db)
         self.assertIsNotNone(find(app.layout, "training-target"))
         self.assertTrue(find(app.layout, "training-poll").disabled)
         refresh = self.callback(app, "training-context.data")
-        context, options, selected, disabled = refresh("gail", "hourly", "model", "training",
+        context, options, selected, disabled = refresh("gail", "model", "training",
                                                        None, 0, None, None)
         self.assertEqual(len(options), 2)
         self.assertFalse(disabled)
         render = self.callback(app, "training-start.disabled")
-        rendered = render(context, "212647", "gail", "hourly", None, 0, 0)
+        rendered = render(context, "212647", "gail", None, 0, 0)
         self.assertFalse(rendered[0])
         self.assertTrue(rendered[-2])
         start = self.callback(app, "training-request.data")
         with patch.object(app.flowmorrow_training, "start", return_value="run") as worker:
-            request, error = start(1, "gail", "hourly", "212647", context)
+            request, error = start(1, "gail", "212647", context)
             self.assertEqual(error, "")
             self.assertEqual(request["target"], "212647")
-            worker.assert_called_once_with("gail", "212647", "fixture", "hourly")
-            result = start(1, "isel", "hourly", "212647", context)
+            worker.assert_called_once_with("gail", "212647", "fixture")
+            result = start(1, "isel", "212647", context)
             self.assertIs(result[0], no_update)
             self.assertIn("scope changed", result[1])
-        daily = refresh("gail", "daily", "model", "training", None, 0, context, "212647")
-        self.assertEqual(daily[1], [])
-        self.assertIsNone(daily[2])
-        self.assertTrue(daily[3])
-        self.assertTrue(render(daily[0], None, "gail", "daily", None, 0, 0)[0])
         app.flowmorrow_training.guard.acquire()
         try:
-            other = render(None, None, "isel", "hourly", None, 0, 0)
+            other = render(None, None, "isel", None, 0, 0)
             self.assertTrue(other[0])
             self.assertFalse(other[-2])
             self.assertEqual(other[-1], "true")
         finally:
             app.flowmorrow_training.guard.release()
         self.db.execute("UPDATE prepared_datasets SET run_id='new'")
-        refreshed = refresh("gail", "hourly", "model", "training", None, 1, context, "212647")
+        refreshed = refresh("gail", "model", "training", None, 1, context, "212647")
         self.assertEqual(refreshed[0]["summary"]["run_id"], "new")
         self.db.execute("DELETE FROM prepared_measurements WHERE series_id='target'")
-        cleared = refresh("gail", "hourly", "model", "training", None, 2, context, "212647")
+        cleared = refresh("gail", "model", "training", None, 2, context, "212647")
         self.assertIsNone(cleared[2])
 
 

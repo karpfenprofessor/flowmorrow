@@ -1,6 +1,5 @@
-"""Offline hourly snapshots, frequency isolation, migration and callback regressions."""
+"""Offline hourly snapshots, river isolation, migration and callback regressions."""
 
-import csv
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -13,12 +12,10 @@ from dash import no_update
 
 from flowmorrow.app import create_app
 from flowmorrow.app.preparation import selected_inputs
-from flowmorrow.hourly import HourlyImporter
 from flowmorrow.preparation import PreparationManager
 from flowmorrow.storage.database import Database
 from test_app import find
-from test_history import series, station
-from test_weather import weather_station
+from helpers import station, weather_station
 
 
 class HourlyPreparationTests(unittest.TestCase):
@@ -50,16 +47,16 @@ class HourlyPreparationTests(unittest.TestCase):
                     (series_id, observed_at, value, original_value, quality_flag)
                 VALUES (?, ?, ?, ?, '20')
             """, [self.rain, datetime(2024, 3, 31, hour), hour, str(hour)])
-        self.db.apply_hourly_selection(["1", "geosphere:1"], "gail")
+        self.db.apply_selection(["1", "geosphere:1"], "gail")
 
     def callback(self, app, output):
         return next(v["callback"].__wrapped__ for k, v in app.callback_map.items() if output in k)
 
     def prepare(self, ids=None, river="gail"):
-        return self.db.prepare_measurements(ids or [self.q, self.rain], river, frequency="hourly")
+        return self.db.prepare_measurements(ids or [self.q, self.rain], river)
 
     def test_hourly_coverage_overlap_gaps_and_all_quality_fields(self):
-        rows = {r["id"]: r for r in self.db.preparation_measurements(frequency="hourly")}
+        rows = {r["id"]: r for r in self.db.preparation_measurements()}
         self.assertEqual(set(rows), {self.q, self.rain})
         self.assertEqual((rows[self.q]["valid_count"], rows[self.q]["missing_count"]), (2, 2))
         before = self.db.query("SELECT * FROM hourly_observations ORDER BY series_id, observed_at")
@@ -83,30 +80,22 @@ class HourlyPreparationTests(unittest.TestCase):
         self.assertEqual(before, self.db.query(
             "SELECT * FROM hourly_observations ORDER BY series_id, observed_at"))
 
-    def test_daily_hourly_and_rivers_publish_independently_and_survive_reopening(self):
-        daily = series("1")
-        self.db.save_series("1", [daily])
-        self.db.apply_selection(["1"])
-        self.db.execute("INSERT INTO observations (series_id, day, value) VALUES (?, '2024-01-01', 9)",
-                        [daily["id"]])
-        saved_daily = self.db.prepare_measurements([daily["id"]])
-        self.db.apply_hourly_selection(["1"], "isel")
+    def test_rivers_publish_independently_and_survive_reopening(self):
+        self.db.apply_selection(["1"], "isel")
         saved_isel = self.prepare([self.q], "isel")
         self.prepare()
         saved_hourly = self.prepare([self.rain])
-        self.assertEqual(self.db.prepared_summary(), saved_daily)
-        self.assertEqual(self.db.prepared_summary("isel", "hourly"), saved_isel)
+        self.assertEqual(self.db.prepared_summary(), saved_hourly)
+        self.assertEqual(self.db.prepared_summary("isel"), saved_isel)
         self.db.execute("UPDATE hourly_observations SET value=999")
-        self.db.apply_hourly_selection([])
+        self.db.apply_selection([])
         self.db.close()
         self.db = Database(self.temp.name)
-        self.assertEqual(self.db.prepared_summary("gail", "hourly"), saved_hourly)
+        self.assertEqual(self.db.prepared_summary("gail"), saved_hourly)
         self.assertEqual([r["value"] for r in self.db.prepared_chart_series(
-            [self.rain], "2024-03-31", "2024-03-31", frequency="hourly")], [1, 2, 3])
+            [self.rain], "2024-03-31", "2024-03-31")], [1, 2, 3])
         self.assertEqual(self.db.prepared_chart_series(
-            [self.rain], "2024-03-31", "2024-03-31"), [])
-        self.assertEqual(self.db.prepared_chart_series(
-            [self.rain], "2024-03-31", "2024-03-31", "isel", "hourly"), [])
+            [self.rain], "2024-03-31", "2024-03-31", "isel"), [])
 
     def test_incompatible_time_bases_no_overlap_and_stale_selection_preserve_snapshot(self):
         saved = self.prepare()
@@ -122,9 +111,7 @@ class HourlyPreparationTests(unittest.TestCase):
         for ids in ([self.q, "unselected"], ["unavailable"]):
             with self.assertRaises(ValueError):
                 self.prepare(ids)
-        with self.assertRaises(ValueError):
-            self.db.prepared_summary(frequency="monthly")
-        self.assertEqual(self.db.prepared_summary("gail", "hourly"), saved)
+        self.assertEqual(self.db.prepared_summary("gail"), saved)
 
     def test_hourly_failed_publication_rolls_back_and_can_retry(self):
         saved = self.prepare()
@@ -147,90 +134,65 @@ class HourlyPreparationTests(unittest.TestCase):
 
         with patch.object(self.db, "transaction", failing), self.assertRaises(RuntimeError):
             self.prepare([self.rain])
-        self.assertEqual(self.db.prepared_summary("gail", "hourly"), saved)
+        self.assertEqual(self.db.prepared_summary("gail"), saved)
         self.assertEqual(before, self.db.query(
             "SELECT * FROM prepared_observations ORDER BY series_id, observed_at"))
         self.prepare([self.rain])
 
-    def test_worker_progress_and_saved_results_are_frequency_scoped(self):
+    def test_worker_progress_and_saved_results_are_river_scoped(self):
         manager = PreparationManager(self.db)
-        manager.start([self.q], frequency="hourly", background=False)
-        self.assertEqual(manager.snapshot("gail", "hourly")["run"]["status"], "success")
-        self.assertIsNone(manager.snapshot("gail")["run"])
-        saved = manager.snapshot("gail", "hourly")["saved"]
+        manager.start([self.q], background=False)
+        self.assertEqual(manager.snapshot("gail")["run"]["status"], "success")
+        self.assertIsNone(manager.snapshot("isel")["run"])
+        saved = manager.snapshot("gail")["saved"]
         manager.start(["missing"], background=False)
         self.assertEqual(manager.snapshot("gail")["run"]["status"], "failed")
-        self.assertEqual(manager.snapshot("gail", "hourly")["saved"], saved)
+        self.assertEqual(manager.snapshot("gail")["saved"], saved)
         manager.guard.acquire()
         try:
             with self.assertRaisesRegex(ValueError, "already running"):
-                manager.start([self.q], frequency="hourly")
+                manager.start([self.q])
         finally:
             manager.guard.release()
 
-    def test_callbacks_follow_toggle_reject_stale_start_and_plot_hours(self):
+    def test_callbacks_reject_stale_river_and_plot_hours_without_toggle(self):
         self.prepare()
         app = create_app(self.db)
         refresh = self.callback(app, "preparation-measurements.data")
         with patch("flowmorrow.app.preparation.ctx") as ctx:
-            ctx.triggered_id = "model-frequency-toggle"
+            ctx.triggered_id = "river-selector"
             rows, selected, _, context = refresh(
-                [], "gail", "", "", 0, [], [], [], [], None, "hourly")
+                [], "gail", "", "", 0, [], [], [], [], None)
         self.assertEqual({r["series_id"] for r in rows}, {self.q, self.rain})
         self.assertIs(selected, no_update)
-        self.assertEqual(context["frequency"], "hourly")
+        self.assertNotIn("frequency", context)
         ids = [r["id"] for r in rows]
         context["selected_ids"] = ids
         start = self.callback(app, "preparation-request.data")
         with patch.object(app.flowmorrow_preparation, "start", return_value="run") as worker:
-            request, error = start(1, "gail", rows, ids, context, "hourly")
-            self.assertEqual(request["frequency"], "hourly")
+            request, error = start(1, "gail", rows, ids, context)
+            self.assertNotIn("frequency", request)
             self.assertEqual(error, "")
-            worker.assert_called_once_with([r["series_id"] for r in rows], "gail", frequency="hourly")
+            worker.assert_called_once_with([r["series_id"] for r in rows], "gail")
         with self.assertRaises(ValueError):
-            selected_inputs(rows, ids, context, "gail", "daily")
-        self.assertIn("current river and frequency", start(1, "gail", rows, ids, context, "daily")[1])
+            selected_inputs(rows, ids, context, "isel")
+        self.assertIn("current river", start(1, "isel", rows, ids, context)[1])
         controls = self.callback(app, "preparation-chart-context.data")
         with patch("flowmorrow.app.preparation.ctx") as ctx:
-            ctx.triggered_id = "model-frequency-toggle"
+            ctx.triggered_id = "river-selector"
             chart = controls("gail", None, 0, "model", "preparation", 0,
-                             {"river": "gail", "frequency": "daily"}, [], ["1"], "hourly")
+                             {"river": "isel"}, [], ["1"])
         self.assertEqual(chart[4], [])
         self.assertEqual(chart[5:9], ("2024-03-31",) * 4)
         render = self.callback(app, "preparation-chart.figure")
-        fig = render(chart[0], ["geosphere:1"], ["1"], chart[5], chart[6], "gail", 0, 0, "hourly")
+        fig = render(chart[0], ["geosphere:1"], ["1"], chart[5], chart[6], "gail", 0, 0)
         self.assertEqual(len(fig.data), 2)
         self.assertIn("%H:%M", fig.data[0].hovertemplate)
         self.assertIn("UTC", fig.layout.xaxis.title.text)
         self.assertEqual(fig.layout.xaxis.range[-1], "2024-04-01T00:00:00")
-        stale = render(chart[0], [], ["1"], chart[5], chart[6], "gail", 0, 0, "daily")
+        stale = render(chart[0], [], ["1"], chart[5], chart[6], "isel", 0, 0)
         self.assertFalse(stale.data)
         self.assertTrue(all(not t.connectgaps for t in fig.data))
-
-    def test_verified_lamah_import_and_existing_import_upgrade_do_not_shift_hours(self):
-        directory = Path(self.temp.name) / "hourly" / "extracted"
-        directory.mkdir(parents=True)
-        source = directory / "1-discharge-hourly.csv"
-        source.write_text("YYYY;MM;DD;hh;mm;qobs;ckhs;qceq;qcol\n2024;7;1;12;0;5;1;2;3\n")
-        with (directory / "station-manifest.csv").open("w", newline="") as stream:
-            writer = csv.writer(stream)
-            writer.writerow(["river", "ehyd_station_id", "status", "filename", "discharge_unit", "lamah_id"])
-            writer.writerow(["gail", "1", "extracted", source.name, "m3/s", "565"])
-        self.assertIn("imported 1", HourlyImporter(self.db).run("gail"))
-        row = self.db.query("SELECT * FROM hourly_series WHERE id=?", [self.q])[0]
-        self.assertEqual(row["time_basis"], "UTC")
-        self.assertIn("LamaH-CE", row["metadata"])
-        before = self.db.query("SELECT * FROM hourly_observations ORDER BY series_id, observed_at")
-        # Simulate the former import behavior, then reopen with its retained manifest.
-        self.db.execute("UPDATE hourly_series SET time_basis='unspecified wall-clock', metadata=NULL "
-                        "WHERE id=?", [self.q])
-        self.db.close()
-        self.db = Database(self.temp.name)
-        self.assertEqual(self.db.query("SELECT time_basis FROM hourly_series WHERE id=?",
-                                       [self.q])[0]["time_basis"], "UTC")
-        self.assertEqual(before, self.db.query(
-            "SELECT * FROM hourly_observations ORDER BY series_id, observed_at"))
-
 
 class HourlyGapFillingTests(unittest.TestCase):
     def setUp(self):
@@ -259,11 +221,11 @@ class HourlyGapFillingTests(unittest.TestCase):
                   value, "-999" if value is None else str(value)])
         if select:
             self.selected.append(station_id)
-        self.db.apply_hourly_selection(self.selected)
+        self.db.apply_selection(self.selected)
         return series_id
 
     def prepare(self, ids):
-        return self.db.prepare_measurements(ids, frequency="hourly")
+        return self.db.prepare_measurements(ids)
 
     def rows(self, sid):
         return self.db.query("""
@@ -283,7 +245,7 @@ class HourlyGapFillingTests(unittest.TestCase):
             6, {0: 999, 1: 999, 4: 999}, parameter="water_temperature")
         other_river = self.add_weather(7, {0: 999, 1: 999, 4: 999}, select=False)
         self.db.execute("UPDATE river_stations SET river_id='isel' WHERE station_id='geosphere:7'")
-        self.db.apply_hourly_selection(["geosphere:7"], "isel")
+        self.db.apply_selection(["geosphere:7"], "isel")
         before = self.db.query("SELECT * FROM hourly_observations ORDER BY series_id, observed_at")
         saved = self.prepare([a, b, c, other_unit, other_parameter])
         self.assertNotIn(other_river, [r["series_id"] for r in saved["measurements"]])
@@ -337,7 +299,7 @@ class HourlyGapFillingTests(unittest.TestCase):
         before = self.db.query("SELECT * FROM hourly_observations ORDER BY series_id, observed_at")
         events = []
         saved = self.db.prepare_measurements(
-            [rain, temp], frequency="hourly", report=lambda *args: events.append(args))
+            [rain, temp], report=lambda *args: events.append(args))
         rows = self.rows(rain)
         self.assertEqual([r["value"] for r in rows], [5] + [0] * 29 + [6])
         self.assertTrue(all(r["fill_method"] == "zero_fallback" for r in rows[1:30]))
@@ -363,13 +325,13 @@ class HourlyGapFillingTests(unittest.TestCase):
         app = create_app(self.db)
         self.assertEqual(find(app.layout, "preparation-progress").max, 4)
         manager = app.flowmorrow_preparation
-        manager.start([rain], frequency="hourly", background=False)
-        run = manager.snapshot("gail", "hourly")["run"]
+        manager.start([rain], background=False)
+        run = manager.snapshot("gail")["run"]
         self.assertEqual([s["id"] for s in run["steps"]], ["validate", "trim", "fill", "save"])
         self.assertTrue(all(s["status"] == "completed" for s in run["steps"]))
         render = next(v["callback"].__wrapped__ for k, v in app.callback_map.items()
                       if "preparation-progress.value" in k)
-        result = render([], [], None, "gail", None, 0, "hourly")
+        result = render([], [], None, "gail", None, 0)
         self.assertEqual(result[3], 4)
 
     def test_partial_donor_fill_does_not_make_long_gap_short_or_supply_endpoints(self):
@@ -415,13 +377,13 @@ class HourlyGapFillingTests(unittest.TestCase):
                 raise RuntimeError("Failure after gap filling")
 
         with self.assertRaisesRegex(RuntimeError, "after gap filling"):
-            self.db.prepare_measurements([a, b], frequency="hourly", report=fail)
+            self.db.prepare_measurements([a, b], report=fail)
         self.assertEqual(self.rows(a), before)
-        self.assertEqual(self.db.prepared_summary(frequency="hourly"), saved)
+        self.assertEqual(self.db.prepared_summary(), saved)
         self.prepare([a, b])
         self.assertEqual(self.rows(a)[1]["value"], 9)
 
-    def test_existing_frequency_schema_adds_provenance_without_changing_snapshot(self):
+    def test_timestamped_schema_adds_provenance_without_changing_snapshot(self):
         a = self.add_weather(1, {0: 0, 2: 2})
         saved = self.prepare([a])
         self.db.execute("ALTER TABLE prepared_observations DROP COLUMN fill_method")
@@ -433,7 +395,7 @@ class HourlyGapFillingTests(unittest.TestCase):
         self.db.close()
         for _ in range(2):
             self.db = Database(self.temp.name)
-            self.assertEqual(self.db.prepared_summary(frequency="hourly"), saved)
+            self.assertEqual(self.db.prepared_summary(), saved)
             self.assertEqual(before, self.db.query("""
                 SELECT series_id, observed_at, value, original_value
                 FROM prepared_observations ORDER BY series_id, observed_at
@@ -443,7 +405,7 @@ class HourlyGapFillingTests(unittest.TestCase):
 
 
 class PreparationMigrationTests(unittest.TestCase):
-    def test_legacy_daily_snapshots_migrate_without_loss_and_migration_is_repeatable(self):
+    def test_legacy_date_only_daily_snapshots_are_deleted_and_migration_is_repeatable(self):
         with TemporaryDirectory() as directory:
             con = duckdb.connect(str(Path(directory) / "flowmorrow.duckdb"))
             con.execute("""
@@ -476,15 +438,8 @@ class PreparationMigrationTests(unittest.TestCase):
             for _ in range(2):
                 db = Database(directory)
                 try:
-                    saved = db.prepared_summary()
-                    self.assertEqual(saved["run_id"], "old-run")
-                    self.assertEqual((saved["step_count"], saved["missing_count"]), (3, 1))
-                    self.assertEqual(saved["time_basis"], "calendar date")
-                    self.assertIsNone(db.prepared_summary(frequency="hourly"))
-                    self.assertEqual([r["value"] for r in db.prepared_chart_series(
-                        ["q"], "2024-02-28", "2024-03-01")], [0, None, 5])
-                    self.assertEqual(db.query(
-                        "SELECT source_value, quality_flag FROM prepared_observations "
-                        "WHERE value=5"), [{"source_value": 5, "quality_flag": "20"}])
+                    self.assertIsNone(db.prepared_summary())
+                    self.assertEqual(db.query("SELECT * FROM prepared_measurements"), [])
+                    self.assertEqual(db.query("SELECT * FROM prepared_observations"), [])
                 finally:
                     db.close()

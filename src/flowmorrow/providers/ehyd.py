@@ -1,10 +1,5 @@
-"""Public eHYD downloads and official NGP catchment-based station discovery."""
+"""Official NGP boundary and eHYD station metadata discovery."""
 
-from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
-import csv
-import math
-import re
 import xml.etree.ElementTree as ET
 
 import httpx
@@ -17,7 +12,6 @@ from flowmorrow.storage.catchments import load_boundary, save_boundary
 from shapely.geometry import shape
 
 
-SERVICES = "https://ehyd.gv.at/services"
 STATIONS = (
     "https://gis.lfrz.gv.at/api/geodata/i000501/ogc/features/v1/"
     "collections/i000501:messstellen_owf/items"
@@ -27,106 +21,6 @@ BASIN_WFS = (
     "org.709.6684bab2-4804-436c-ac1d-4a86a857d2b2_wfs"
 )
 GML = "{http://www.opengis.net/gml/3.2}"
-PRODUCTS = {
-    "Q-Tagesmittel": ("discharge", "daily", "m³/s"),
-    "W-Tagesmittel": ("water_level", "daily", "cm"),
-    "WT-Monatsmittel": ("water_temperature", "monthly", "°C"),
-    "WT-Tagesmittel": ("water_temperature", "daily", "°C"),
-}
-
-
-@dataclass
-class ParsedCSV:
-    metadata: dict
-    observations: list[tuple[date, float | None]]
-    quality_flags: dict = field(default_factory=dict)
-    source_values: dict = field(default_factory=dict)
-
-
-def decode_csv(body: bytes) -> str:
-    try:
-        return body.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return body.decode("cp1252")
-
-
-def parse_csv(body: bytes, station_id: str, unit: str) -> ParsedCSV:
-    """Strictly validate the whole file before allowing an import.
-
-    Dates are published interval-start dates, NOT UTC instants. Gap markers
-    become null observations; no temporal interpolation is performed.
-    """
-    text = decode_csv(body)
-    if "<html" in text.lower() or "<!doctype" in text.lower():
-        raise ValueError("Expected eHYD CSV, received HTML")
-    lines = text.splitlines()
-    try:
-        start = next(i for i, line in enumerate(lines) if line.strip() == "Werte:")
-    except StopIteration:
-        raise ValueError("Missing Werte: section") from None
-    metadata = {}
-    for row in csv.reader(lines[:start], delimiter=";"):
-        if len(row) == 2:
-            metadata[row[0].strip().rstrip(":")] = row[1].strip()
-    if metadata.get("HZB-Nummer") != str(station_id):
-        raise ValueError("CSV station ID does not match requested station")
-    actual_unit = metadata.get("Einheit", "").strip("[]").replace(" ", "")
-    if actual_unit.replace("³", "3") != unit.replace("³", "3"):
-        raise ValueError(f"Unexpected unit: {actual_unit!r}")
-    observations = {}
-    previous = None
-    for row in csv.reader(lines[start + 1:], delimiter=";"):
-        if not row or not any(cell.strip() for cell in row):
-            continue
-        if len(row) != 2:
-            raise ValueError(f"Malformed observation: {row!r}")
-        stamp = datetime.strptime(row[0].strip(), "%d.%m.%Y %H:%M:%S")
-        day = stamp.date()
-        if previous is not None and day <= previous:
-            raise ValueError("Duplicate or unordered observation dates")
-        previous = day
-        raw = row[1].strip()
-        if raw.casefold() in {"lücke", "luecke", "-9999", ""}:
-            value = None
-        else:
-            value = float(raw.replace(",", "."))
-            if not math.isfinite(value):
-                raise ValueError("Non-finite measurement")
-        observations[day] = value
-    if not observations or not any(v is not None for v in observations.values()):
-        raise ValueError("CSV contains no usable measurements")
-    return ParsedCSV(metadata, list(observations.items()))
-
-
-def regular_observations(observations, frequency):
-    """Expand omitted dates as gaps for honest line charts."""
-    values = dict(observations)
-    if not values:
-        return []
-    current, end = min(values), max(values)
-    result = []
-    while current <= end:
-        result.append((current, values.get(current)))
-        if frequency == "monthly":
-            current = date(current.year + (current.month == 12), current.month % 12 + 1, 1)
-        else:
-            current += timedelta(days=1)
-    return result
-
-
-def file_descriptors(node):
-    """The info endpoint embeds fileData inside nested presentation objects."""
-    if isinstance(node, dict):
-        if "fileData" in node:
-            yield from node["fileData"]
-        else:
-            for value in node.values():
-                yield from file_descriptors(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from file_descriptors(value)
-
-
 def basin_geometry(body: bytes):
     root = ET.fromstring(body)
     polygons = []
@@ -232,26 +126,3 @@ class EhydClient:
         if not stations and not self.unavailable_station_ids:
             raise ValueError(f"Discovery returned no {config.label} stations; existing data preserved")
         return stations
-
-    def series(self, station_id):
-        data = self.get(f"{SERVICES}/Messstellen/info", params={"hzbnr": station_id}).json()
-        result = []
-        for descriptor in file_descriptors(data):
-            filename = descriptor["fileName"]
-            for prefix, (parameter, frequency, unit) in PRODUCTS.items():
-                if filename == f"{prefix}-{station_id}.csv":
-                    result.append({
-                        "id": f"{station_id}:{prefix}", "station_id": station_id,
-                        "parameter": parameter, "frequency": frequency, "unit": unit,
-                        "url": f"{SERVICES}/MessstellenExtraData/owf?id={station_id}"
-                               f"&file={int(descriptor['fileNr'])}",
-                        "filename": filename,
-                    })
-        return result
-
-    def download(self, series):
-        response = self.get(series["url"])
-        disposition = response.headers.get("content-disposition", "")
-        if not re.search(r"\.csv(?:[\";\s]|$)", disposition, re.IGNORECASE):
-            raise ValueError("Endpoint did not offer a CSV attachment")
-        return response.content

@@ -1,11 +1,11 @@
-"""Route water and weather stations through one catchment catalogue and worker."""
+"""Discover water and weather stations through one catchment catalogue."""
 
-from flowmorrow.providers.ehyd import EhydClient, SERVICES, parse_csv
-from flowmorrow.providers.geosphere import BASE, GeosphereClient, parse_history
+from flowmorrow.providers.ehyd import EhydClient
+from flowmorrow.providers.geosphere import GeosphereClient
 
 
 class CatchmentClient(EhydClient):
-    catalog_version = 3
+    catalog_version = 4
 
     def __init__(self):
         super().__init__()
@@ -39,25 +39,3 @@ class CatchmentClient(EhydClient):
                if "weather" in self.discovered_kinds else [])
         )
         return stations
-
-    def series(self, station_id):
-        if station_id.startswith("geosphere:"):
-            return self.weather.series(station_id)
-        return super().series(station_id)
-
-    def download(self, series):
-        if series["station_id"].startswith("geosphere:"):
-            return self.weather.download(series)
-        return super().download(series)
-
-
-def parse_measurements(body, series):
-    if series["station_id"].startswith("geosphere:"):
-        return parse_history(body, series)
-    return parse_csv(body, series["station_id"], series["unit"])
-
-
-def catalogue_url(station_id):
-    if station_id.startswith("geosphere:"):
-        return BASE + "/metadata"
-    return f"{SERVICES}/Messstellen/info?hzbnr={station_id}"

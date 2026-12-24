@@ -1,23 +1,22 @@
 """Pure figure builders, also usable without a running Dash server."""
 
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 from dash import dcc, html
 import plotly.graph_objects as go
 
-from flowmorrow.providers.ehyd import regular_observations
 from flowmorrow.rivers import get_river
 
 
 PARAMETERS = {
-    "discharge": ("Daily mean discharge", "m³/s"),
-    "water_level": ("Daily mean water level", "cm"),
+    "discharge": ("Discharge", "m³/s"),
+    "water_level": ("Water level", "cm"),
     "water_temperature": ("Mean water temperature", "°C"),
-    "precipitation": ("Daily precipitation", "mm"),
-    "air_temperature": ("Daily mean air temperature", "°C"),
-    "air_temperature_min": ("Daily minimum air temperature", "°C"),
-    "air_temperature_max": ("Daily maximum air temperature", "°C"),
+    "precipitation": ("Precipitation", "mm"),
+    "air_temperature": ("Air temperature", "°C"),
+    "air_temperature_min": ("Minimum air temperature", "°C"),
+    "air_temperature_max": ("Maximum air temperature", "°C"),
     "snow_depth": ("Snow depth (automatic)", "cm"),
     "fresh_snow": ("Fresh snow (manual)", "cm"),
 }
@@ -153,42 +152,8 @@ def station_map(stations, selected, river="gail", include_measurements=True, bou
     return fig
 
 
-def chart(rows, parameter, start, end):
-    fig = go.Figure()
-    groups = defaultdict(list)
-    for row in rows:
-        groups[row["id"]].append(row)
-    for values in groups.values():
-        meta = values[0]
-        samples = regular_observations(
-            [(r["day"] if isinstance(r["day"], date) else date.fromisoformat(r["day"]),
-              r["value"]) for r in values], meta["frequency"])
-        fig.add_trace(go.Scatter(
-            x=[s[0] for s in samples], y=[s[1] for s in samples],
-            mode="lines+markers" if meta["frequency"] == "monthly" else "lines",
-            name=f"{meta['name']}"
-                 + (f" · {meta['watercourse']}" if meta["watercourse"] else " · Weather")
-                 + f" ({meta['frequency']})",
-            connectgaps=False,
-            hovertemplate="%{x|%Y-%m-%d}<br>%{y} " + meta["unit"] + "<extra>%{fullData.name}</extra>",
-        ))
-    title, unit = PARAMETERS[parameter]
-    fig.update_layout(
-        title=title, yaxis_title=unit, xaxis_title="Published observation date",
-        xaxis={"range": [start, end]} if start and end else {},
-        height=440, template="plotly_white", margin={"l": 55, "r": 20, "t": 55, "b": 55},
-        legend={"orientation": "h", "y": -0.25},
-        uirevision=f"{parameter}:{start}:{end}",
-    )
-    if not groups:
-        fig.add_annotation(text="Select stations in the table above.<br>"
-                           "No stored values for the current selection and date range.",
-                           x=0.5, y=0.5, xref="paper", yref="paper", showarrow=False)
-    return fig
-
-
 def prepared_chart(rows, left, right, start, end, revision="", empty_message=None,
-                   frequency="daily", time_basis=""):
+                   time_basis=""):
     """Plot the aligned snapshot as stored, including explicit null gaps."""
     fig = go.Figure()
     groups = defaultdict(list)
@@ -202,8 +167,6 @@ def prepared_chart(rows, left, right, start, end, revision="", empty_message=Non
                 continue
             meta = values[0]
             title = PARAMETERS.get(meta["parameter"], (meta["parameter"], ""))[0]
-            if frequency == "hourly":
-                title = title.replace("Daily mean ", "").replace("Daily ", "").capitalize()
             if meta["unit"] not in axis_units[axis]:
                 axis_units[axis].append(meta["unit"])
             fig.add_trace(go.Scatter(
@@ -211,16 +174,13 @@ def prepared_chart(rows, left, right, start, end, revision="", empty_message=Non
                 mode="lines", yaxis=axis, connectgaps=False,
                 name=f"{meta['station_name']} · {title} ({meta['unit']})"
                      + f" · {'left' if axis == 'y' else 'right'}",
-                hovertemplate=("%{x|%Y-%m-%d %H:%M} " + time_basis if frequency == "hourly"
-                               else "%{x|%Y-%m-%d}") + "<br>%{y} " + meta["unit"]
+                hovertemplate=("%{x|%Y-%m-%d %H:%M} " + time_basis) + "<br>%{y} " + meta["unit"]
                               + "<extra>%{fullData.name}</extra>",
             ))
-    chart_end = ((datetime.fromisoformat(end[:10]) + timedelta(days=1)).isoformat()
-                 if frequency == "hourly" and end else end)
+    chart_end = ((datetime.fromisoformat(end[:10]) + timedelta(days=1)).isoformat() if end else end)
     fig.update_layout(
         title="Prepared measurements",
-        xaxis_title=f"Published observation time · {time_basis}" if frequency == "hourly"
-                    else "Published observation date",
+        xaxis_title=f"Published observation time · {time_basis}",
         xaxis={"type": "date", "range": [start, chart_end], "autorange": False}
               if start and end else {"type": "date"},
         yaxis={"title": " / ".join(axis_units["y"]) or "Left axis"},

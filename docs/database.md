@@ -8,7 +8,7 @@ repeat between sections so each diagram can be read on its own.
 
 ## Rivers and measurements
 
-Catalogue, river membership, station selections and source measurements. Hourly weather readings and chunk provenance are stored only in DuckDB; weather times are UTC, as are verified LamaH-CE discharge imports. Other discharge times remain unspecified wall-clock.
+Catalogue, river membership and one station selection per river. The existing hourly_station_selections table stores Catchment Area selections for Model and Forecast. Hourly source tables remain for a future LamaH importer; Daily sources and retired measurement sync tables have been dropped.
 
 ```mermaid
 erDiagram
@@ -23,7 +23,6 @@ erDiagram
     river_stations {
         VARCHAR river_id PK
         VARCHAR station_id PK
-        BOOLEAN sync_enabled
         BOOLEAN discovered
         BOOLEAN manual
     }
@@ -45,28 +44,6 @@ erDiagram
         VARCHAR kind
         VARCHAR provider
     }
-    series {
-        VARCHAR id PK
-        VARCHAR station_id
-        VARCHAR parameter
-        VARCHAR frequency
-        VARCHAR unit
-        VARCHAR url
-        VARCHAR filename
-        BOOLEAN available
-        VARCHAR metadata
-        VARCHAR archive_path
-        VARCHAR checksum
-        VARCHAR last_success
-    }
-    observations {
-        VARCHAR series_id PK
-        DATE day PK
-        DOUBLE value
-        VARCHAR last_sync
-        VARCHAR quality_flag
-        DOUBLE source_value
-    }
     hourly_series {
         VARCHAR id PK
         VARCHAR station_id
@@ -87,57 +64,20 @@ erDiagram
         VARCHAR qcol
         VARCHAR quality_flag
     }
-    hourly_weather_chunks {
-        VARCHAR station_id PK
-        TIMESTAMP start_at PK
-        TIMESTAMP end_at PK
-        VARCHAR url
-        VARCHAR checksum
-        VARCHAR last_success
-    }
     rivers ||--o{ river_stations : "river_id"
     stations ||--o{ river_stations : "station_id"
     rivers ||--o{ hourly_station_selections : "river_id"
     stations ||--o{ hourly_station_selections : "station_id"
-    stations ||--o{ series : "station_id"
-    series ||--o{ observations : "series_id"
     stations ||--o{ hourly_series : "station_id"
     hourly_series ||--o{ hourly_observations : "series_id"
-    stations ||--o{ hourly_weather_chunks : "station_id"
 ```
 
-## Sync and discovery
+## Station discovery
 
-Run logs and their relationships to rivers, stations and series.
+Station-only discovery runs and their progress logs, scoped by river.
 
 ```mermaid
 erDiagram
-    sync_runs {
-        VARCHAR id PK
-        VARCHAR started_at
-        VARCHAR finished_at
-        VARCHAR status
-        VARCHAR message
-        VARCHAR river_id
-    }
-    sync_items {
-        VARCHAR id PK
-        VARCHAR run_id
-        VARCHAR station_id
-        VARCHAR series_id
-        VARCHAR started_at
-        VARCHAR finished_at
-        VARCHAR status
-        VARCHAR url
-        INTEGER inserted
-        INTEGER updated
-        INTEGER row_count
-        VARCHAR checksum
-        VARCHAR archive_path
-        VARCHAR error
-        DATE first_day
-        DATE last_day
-    }
     discovery_runs {
         VARCHAR id PK
         VARCHAR started_at
@@ -161,52 +101,33 @@ erDiagram
         DOUBLE lat
         INTEGER zoom
     }
-    stations {
-        VARCHAR id PK
-        VARCHAR name
-        VARCHAR watercourse
-        DOUBLE lon
-        DOUBLE lat
-        BOOLEAN closed
-        VARCHAR metadata
-        VARCHAR discovered_at
-        VARCHAR status
-        BOOLEAN catalog_available
-        VARCHAR kind
-        VARCHAR provider
-    }
-    series {
-        VARCHAR id PK
-        VARCHAR station_id
-        VARCHAR parameter
-        VARCHAR frequency
-        VARCHAR unit
-        VARCHAR url
-        VARCHAR filename
-        BOOLEAN available
-        VARCHAR metadata
-        VARCHAR archive_path
-        VARCHAR checksum
-        VARCHAR last_success
-    }
-    stations ||--o{ series : "station_id"
-    rivers ||--o{ sync_runs : "river_id"
-    sync_runs ||--o{ sync_items : "run_id"
-    stations ||--o{ sync_items : "station_id"
-    series ||--o{ sync_items : "series_id (optional)"
     rivers ||--o{ discovery_runs : "river_id"
     discovery_runs ||--o{ discovery_events : "run_id"
 ```
 
+## Application migrations
+
+One-time startup migrations and pending legacy file deletions. Database cleanup commits once; failed file deletions are retried without clearing measurements again.
+
+```mermaid
+erDiagram
+    app_migrations {
+        VARCHAR id PK
+        BOOLEAN completed
+    }
+    legacy_cleanup_files {
+        VARCHAR relative_path PK
+    }
+```
+
 ## Prepared data and forecasts
 
-Per-river and frequency published snapshots, with timestamped values, and per-river forecasts. Snapshot station and series columns are retained copies, not links to the live catalogue. Hourly weather fills record their method and donor station IDs while preserving original values and quality fields.
+One published hourly snapshot per river, with timestamped values, and per-river forecasts. Snapshot station and series columns are retained copies, not links to the live catalogue. Hourly weather fills record their method and donor station IDs while preserving original values and quality fields.
 
 ```mermaid
 erDiagram
     prepared_datasets {
         VARCHAR river_id PK
-        VARCHAR frequency PK
         VARCHAR run_id
         VARCHAR created_at
         TIMESTAMP first_at
@@ -219,7 +140,6 @@ erDiagram
     }
     prepared_measurements {
         VARCHAR river_id PK
-        VARCHAR frequency PK
         VARCHAR series_id PK
         VARCHAR station_id
         VARCHAR station_name
@@ -234,7 +154,6 @@ erDiagram
     }
     prepared_observations {
         VARCHAR river_id PK
-        VARCHAR frequency PK
         VARCHAR series_id PK
         TIMESTAMP observed_at PK
         DOUBLE value
@@ -269,7 +188,7 @@ erDiagram
     }
     rivers ||--o{ prepared_datasets : "river_id"
     rivers ||--o{ weather_forecast_runs : "river_id"
-    prepared_datasets ||--o{ prepared_measurements : "river_id, frequency"
-    prepared_measurements ||--o{ prepared_observations : "river_id, frequency, series_id"
+    prepared_datasets ||--o{ prepared_measurements : "river_id"
+    prepared_measurements ||--o{ prepared_observations : "river_id, series_id"
     weather_forecast_runs ||--o{ weather_forecast_hours : "river_id"
 ```

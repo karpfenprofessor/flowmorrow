@@ -13,10 +13,9 @@ from flowmorrow.app import create_app
 from flowmorrow.app.views import station_map
 from flowmorrow.storage.catchments import save_boundary
 from flowmorrow.storage.database import Database
-from flowmorrow.sync import SyncManager
+from flowmorrow.sync import DiscoveryManager
 from test_browser import open_tab
-from test_history import FakeClient
-from test_hourly import weather_station
+from helpers import FakeClient, weather_station
 
 
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
@@ -35,7 +34,7 @@ class CatchmentMapBrowserTests(unittest.TestCase):
             db = Database(directory)
             save_boundary(directory, "gail",
                           Polygon([(12, 46), (14, 46), (14, 48), (12, 46)]), "test")
-            manager = SyncManager(db, lambda: FakeClient())
+            manager = DiscoveryManager(db, lambda: FakeClient())
             manager.discover_now("gail")
             db.save_stations([weather_station(9)], "gail", kinds=("weather",))
             app = create_app(db, manager)
@@ -110,8 +109,7 @@ class CatchmentMapBrowserTests(unittest.TestCase):
                             return graph.data.some(t => t.customdata.includes(sid)
                                 && t.marker.color === color) && graph.layout.map.layers.length === 2;
                         }""", arg={"id": graph_id, "sid": sid, "color": color})
-                    self.assertEqual(db.hourly_enabled_ids("gail"), ["1", "geosphere:9"])
-                    self.assertEqual(db.enabled_ids("gail"), [])
+                    self.assertEqual(db.selected_station_ids("gail"), ["1", "geosphere:9"])
                     # Check that a second successful edit also refreshes the map.
                     water_table.locator("tr").filter(
                         has_text="Station 1").get_by_role("checkbox").uncheck()
@@ -120,11 +118,8 @@ class CatchmentMapBrowserTests(unittest.TestCase):
                         return graph.data.some(t => t.customdata.includes('1')
                             && t.marker.color === '#dc2626') && graph.layout.map.layers.length === 2;
                     }""", arg=graph_id)
-                    open_tab(page, page.locator("#historical-tabs .tab").filter(has_text="Hourly"))
-                    expect(page.locator("#hourly-weather-stations-table tr").filter(
-                        has_text="Weather 9").get_by_role("checkbox")).to_be_checked()
-                    expect(page.locator("#hourly-water-stations-table tr").filter(
-                        has_text="Station 1").get_by_role("checkbox")).not_to_be_checked()
+                    open_tab(page, page.locator("#main-tabs .tab").filter(has_text="Model"))
+                    open_tab(page, page.locator("#main-tabs .tab").filter(has_text="Historical Measurements"))
                     open_tab(page, page.locator("#historical-tabs .tab").filter(has_text="Catchment Area"))
                     weather_panel.locator("summary").click()
                     expect(weather_table.locator("tr").filter(

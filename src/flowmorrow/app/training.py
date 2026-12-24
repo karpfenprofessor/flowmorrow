@@ -73,9 +73,7 @@ def training_steps(run=None):
         for sid, title, description in STEPS]})
 
 
-def input_preview(summary, river, target, frequency, selected_series=None):
-    if frequency != "hourly":
-        return False, "Hourly training only in this version. Switch to Hourly to train a model."
+def input_preview(summary, river, target, selected_series=None):
     if not get_drainage(river):
         return False, "No drainage mapping is configured for this river yet."
     if not summary:
@@ -152,7 +150,7 @@ def register_callbacks(app, database):
         State("training-selection-scope", "data"), State("training-measurements", "value"),
     )
     def refresh_measurements(context, target, previous, selected):
-        if not context or context["frequency"] != "hourly" or not target:
+        if not context or not target:
             return [], [], None
         summary = context.get("summary")
         scope = {"river": context["river"], "target": target,
@@ -169,37 +167,36 @@ def register_callbacks(app, database):
         Output("training-context", "data"),
         Output("training-target", "options"), Output("training-target", "value"),
         Output("training-target", "disabled"),
-        Input("river-selector", "value"), Input("model-frequency-toggle", "data-frequency"),
+        Input("river-selector", "value"),
         Input("main-tabs", "value"), Input("model-tabs", "value"),
         Input("preparation-request", "data"), Input("preparation-poll", "n_intervals"),
         State("training-context", "data"), State("training-target", "value"),
     )
-    def refresh_targets(river, frequency, _main, _model, _request, _tick, previous, target):
-        same_scope = bool(previous and previous["river"] == river
-                          and previous["frequency"] == frequency)
-        if frequency != "hourly" or app.flowmorrow_preparation.busy:
+    def refresh_targets(river, _main, _model, _request, _tick, previous, target):
+        same_scope = bool(previous and previous["river"] == river)
+        if app.flowmorrow_preparation.busy:
             summary = previous.get("summary") if same_scope else None
         else:
-            summary = database.prepared_summary(river, "hourly")
-        context = {"river": river, "frequency": frequency, "summary": summary}
-        options = target_options(summary, river) if frequency == "hourly" else []
+            summary = database.prepared_summary(river)
+        context = {"river": river, "summary": summary}
+        options = target_options(summary, river)
         chosen = target if same_scope and target in {row["value"] for row in options} else None
         return (context if context != previous else no_update, options,
-                chosen if chosen != target else no_update, not options or frequency != "hourly")
+                chosen if chosen != target else no_update, not options)
 
     @app.callback(
         Output("training-request", "data"), Output("training-start-error", "children"),
         Input("training-start", "n_clicks"),
-        State("river-selector", "value"), State("model-frequency-toggle", "data-frequency"),
+        State("river-selector", "value"),
         State("training-target", "value"), State("training-context", "data"),
         State("training-measurements", "value"), State("training-selection-scope", "data"),
         prevent_initial_call=True,
     )
-    def start_training(clicks, river, frequency, target, context, selected=None, scope=None):
+    def start_training(clicks, river, target, context, selected=None, scope=None):
         if not clicks:
             return no_update, no_update
         try:
-            if not context or context["river"] != river or context["frequency"] != frequency:
+            if not context or context["river"] != river:
                 raise ValueError("The training scope changed. Select the target again.")
             if app.flowmorrow_preparation.busy:
                 raise ValueError("Wait for preparation to finish before training.")
@@ -207,11 +204,11 @@ def register_callbacks(app, database):
                 "river": river, "target": target, "preparation": context["summary"]["run_id"]
             }):
                 raise ValueError("The measurement scope changed. Refresh the selection.")
-            eligible, preview = input_preview(context["summary"], river, target, frequency, selected)
+            eligible, preview = input_preview(context["summary"], river, target, selected)
             if not eligible:
                 raise ValueError(preview)
             kwargs = {"selected_series": selected} if selected is not None else {}
-            run_id = manager.start(river, target, context["summary"]["run_id"], frequency, **kwargs)
+            run_id = manager.start(river, target, context["summary"]["run_id"], **kwargs)
             return {"river": river, "target": target, "run_id": run_id}, ""
         except ValueError as exc:
             return no_update, str(exc)
@@ -223,18 +220,17 @@ def register_callbacks(app, database):
         Output("training-events", "children"), Output("training-poll", "disabled"),
         Output("global-activity", "data-training"),
         Input("training-context", "data"), Input("training-target", "value"),
-        Input("river-selector", "value"), Input("model-frequency-toggle", "data-frequency"),
+        Input("river-selector", "value"),
         Input("training-request", "data"), Input("training-poll", "n_intervals"),
         Input("preparation-poll", "n_intervals"),
         Input("training-measurements", "value"),
     )
-    def render_training(context, target, river, frequency, _request, _tick, _prep_tick, selected=None):
-        summary = (context.get("summary") if context and context["river"] == river
-                   and context["frequency"] == frequency else None)
-        eligible, preview = input_preview(summary, river, target, frequency, selected)
+    def render_training(context, target, river, _request, _tick, _prep_tick, selected=None):
+        summary = context.get("summary") if context and context["river"] == river else None
+        eligible, preview = input_preview(summary, river, target, selected)
         config_id = (configuration_id(resolve_inputs(summary, river, target, selected))
                      if eligible else None)
-        snapshot = manager.snapshot(river, target if frequency == "hourly" else None)
+        snapshot = manager.snapshot(river, target)
         run = snapshot["run"]
         if run and selected is not None and run.get("selected_series") is not None and (
                 set(run["selected_series"]) != set(selected)):

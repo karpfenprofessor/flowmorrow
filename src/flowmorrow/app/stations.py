@@ -1,4 +1,4 @@
-"""Station catalogue tables shared by Historical Measurements views."""
+"""Catchment station metadata, saved selections and local hourly coverage."""
 
 import json
 
@@ -7,51 +7,29 @@ from dash import dash_table
 from flowmorrow.formatting import measurement_label
 
 
-def station_table_layout(weather=False, table_id=None, hourly=False, selectable=True):
-    """Keep shared catalogues' layout, coverage columns and styling identical."""
+def station_table_layout(weather=False, table_id=None):
+    """Keep water and weather catalogue columns and styling identical."""
     columns = [
         ("Station", "name"), ("GeoSphere ID" if weather else "HZB ID", "station_id"),
         ("History / elevation" if weather else "Watercourse", "watercourse"),
         ("Official status", "official_status"), ("Catalogue", "catalogue"),
-        ("Available measurements", "measurements"),
-        ("Downloaded measurements", "downloaded_measurements"),
+        ("Stored measurements", "measurements"),
+        ("Stored coverage", "downloaded_measurements"),
         ("Measurement completeness", "measurement_completeness"),
-        ("Last successful sync (UTC)", "last_success"),
+        ("Last successful import (UTC)", "last_success"),
     ]
-    if hourly:
-        measurement_help = {
-            "measurements": "Hourly measurement types successfully stored in the database.",
-            "downloaded_measurements": "First and last stored non-missing hourly timestamps per series, "
-                                       "in UTC for weather; discharge retains the source file's "
-                                       "unspecified wall-clock times. Gaps may exist.",
-            "measurement_completeness": "Expected hours between the first and last stored non-missing "
-                                        "timestamps, inclusive. Missing includes null values and absent "
-                                        "hours. Percentage = missing / expected × 100.",
-            "last_success": "When the last successful hourly import or weather chunk finished (UTC), "
-                             "not the timestamp of the latest measurement.",
-        }
-    else:
-        measurement_help = {
-            "measurements": "Provider-supported daily parameters; some may have no readings at this "
-                            "station. Actual coverage is shown after download." if weather else
-                            "Measurement types found during station discovery; "
-                            "these may not have been downloaded yet.",
-            "downloaded_measurements": "First and last stored non-missing measurement dates per series; "
-                                      "gaps may exist within this range. Not downloaded means no "
-                                      "non-missing values are stored.",
-            "measurement_completeness": "Expected calendar days or months between the first and last "
-                                       "stored non-missing dates, inclusive. Missing includes null "
-                                       "values and absent dates within that range. "
-                                       "Percentage = missing / expected × 100.",
-            "last_success": "When the last successful download finished (UTC), "
-                            "not the date of the latest measurement.",
-        }
-    selection = ({"row_selectable": "multi", "selected_row_ids": [], "selected_rows": []}
-                 if selectable else {"row_selectable": False})
+    measurement_help = {
+        "measurements": "Hourly measurement types stored locally. LamaH import is not yet available.",
+        "downloaded_measurements": "First and last stored non-missing hourly timestamps per series. "
+                                   "Gaps may exist; timestamps retain the series' time basis.",
+        "measurement_completeness": "Expected hours between first and last non-missing timestamps, "
+                                   "inclusive. Missing includes null values and absent hours.",
+        "last_success": "When the last successful import finished (UTC), not the latest reading.",
+    }
     return dash_table.DataTable(
-        id=table_id or ("weather-stations-table" if weather else "sync-stations-table"),
+        id=table_id or f"catchment-area-{'weather' if weather else 'water'}-stations-table",
         columns=[{"name": name, "id": key} for name, key in columns],
-        data=[], **selection,
+        data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
         tooltip_header={
             "station_id": "Station identifier used by GeoSphere Austria." if weather else
                           "Station identifier used by eHYD.",
@@ -78,50 +56,27 @@ def station_table_layout(weather=False, table_id=None, hourly=False, selectable=
     )
 
 
-def daily_measurement_fields(station):
+def station_measurement_fields(station):
     return {
-        "measurements": station["measurements"] or "None offered / not verified",
+        "measurements": station["measurements"] or "No imported hourly data",
         "downloaded_measurements": "\n".join(
             f"{measurement_label(series)}: "
             + (f"{series['first_day']} → {series['last_day']}"
-               if series["first_day"] else "Not downloaded")
+               if series["first_day"] else "No valid readings")
             for series in station.get("downloaded_measurements", [])
-        ) or "None downloaded",
+        ) or "None imported",
         "measurement_completeness": "\n".join(
             f"{measurement_label(series)}: "
             + (f"{series['expected_values']:,} expected · "
                f"{series['missing_values']:,} missing ({series['missing_percentage']:.1f}%)"
-               if series["expected_values"] is not None else "Not downloaded")
+               if series["expected_values"] is not None else "No valid readings")
             for series in station.get("downloaded_measurements", [])
-        ) or "None downloaded",
+        ) or "None imported",
         "last_success": station["last_success"] or "—",
     }
 
 
-def station_measurement_fields(station):
-    fields = daily_measurement_fields(station)
-    if not station["measurements"]:
-        fields["measurements"] = "No imported hourly data"
-    if not station["downloaded_measurements"]:
-        fields["downloaded_measurements"] = "None imported"
-        fields["measurement_completeness"] = "None imported"
-    else:
-        for field in ("downloaded_measurements", "measurement_completeness"):
-            fields[field] = fields[field].replace("Not downloaded", "No valid readings")
-    return fields
-
-
-def empty_measurement_fields(_station):
-    """Leave measurement columns blank until that frequency's backend supplies them."""
-    return {
-        "measurements": "",
-        "downloaded_measurements": "",
-        "measurement_completeness": "",
-        "last_success": "",
-    }
-
-
-def station_rows(stations, measurement_formatter=daily_measurement_fields):
+def station_rows(stations, measurement_formatter=station_measurement_fields):
     rows = [{
         "id": f"{s['river_id']}:{s['id']}", "station_id": s["id"].removeprefix("geosphere:"),
         "name": s["name"], "watercourse": weather_description(s) if s.get("kind") == "weather"
@@ -130,7 +85,7 @@ def station_rows(stations, measurement_formatter=daily_measurement_fields):
         "catalogue": "Available" if s["catalog_available"] else "Unavailable",
         **measurement_formatter(s),
     } for s in stations]
-    saved = sorted(f"{s['river_id']}:{s['id']}" for s in stations if s["sync_enabled"])
+    saved = sorted(f"{s['river_id']}:{s['id']}" for s in stations if s["selected"])
     ids = [row["id"] for row in rows]
     return rows, saved, [i for i, sid in enumerate(ids) if sid in saved]
 
