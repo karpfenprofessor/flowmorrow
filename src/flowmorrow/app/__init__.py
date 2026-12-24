@@ -17,10 +17,11 @@ from flowmorrow.app.stations import (
 )
 from flowmorrow.app.views import (
     PARAMETERS,
-    chart, station_map, station_map_panel,
+    chart, station_map, station_map_panel, restore_map_overlay,
 )
 from flowmorrow.formatting import measurement_label
 from flowmorrow.storage.database import Database
+from flowmorrow.storage.catchments import load_boundary
 from flowmorrow.sync import SyncManager
 from flowmorrow.rivers import RIVERS, get_river
 
@@ -29,6 +30,13 @@ def create_app(database=None, sync_manager=None) -> Dash:
     """Create the viewer; discovery begins on the first browser visit, not import."""
     database = database or Database()
     manager = sync_manager or SyncManager(database)
+
+    def cached_station_map(stations, selected, river="gail"):
+        boundary = load_boundary(database.directory, river)
+        if boundary is None:
+            return station_map(stations, selected, river)
+        return station_map(stations, selected, river, boundary=boundary)
+
     app = Dash(__name__, title="flowmorrow", update_title=None)
     app.flowmorrow_database = database
     app.flowmorrow_sync = manager
@@ -440,11 +448,15 @@ def create_app(database=None, sync_manager=None) -> Dash:
                   Input("stations-data", "data"), Input("sync-stations-table", "selected_row_ids"),
                   Input("river-selector", "value"),
                   Input("weather-stations-table", "selected_row_ids"),
-                  Input("selection-status", "children"), Input("weather-selection-status", "children"))
-    def update_map(stations, selected, river, weather_selected=None, _water_status=None, _weather_status=None):
+                  Input("selection-status", "children"), Input("weather-selection-status", "children"),
+                  Input("sync-poll", "n_intervals"), Input("sync-request", "data"),
+                  State("station-map", "relayoutData"))
+    def update_map(stations, selected, river, weather_selected=None, _water_status=None, _weather_status=None,
+                   _ticks=None, _request=None, relayout=None):
         stations = [s for s in stations if s["river_id"] == river]
         # Render the saved selection, never an invalid or rejected checkbox edit.
-        return station_map(stations, database.enabled_ids(river), river)
+        return restore_map_overlay(
+            cached_station_map(stations, database.enabled_ids(river), river), relayout)
 
     @app.callback(Output("chart-dates", "start_date"), Output("chart-dates", "end_date"),
                   Input("latest-discharge-date", "data"))
@@ -472,7 +484,7 @@ def create_app(database=None, sync_manager=None) -> Dash:
     register_preparation_callbacks(app, database)
     training.register_callbacks(app, database)
     evaluation.register_callbacks(app, database)
-    hourly.register_callbacks(app, database, station_map, manager)
+    hourly.register_callbacks(app, database, cached_station_map, manager)
     catchment_area.register_callbacks(app, database)
     weather.register_callbacks(app, database)
     return app

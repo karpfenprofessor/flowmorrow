@@ -58,6 +58,19 @@ Stations in Catchment Area** resets that river's Daily and Hourly selections and
 rebuilds its catalogue. Measurements for active stations are retained; confirmed
 closed or unavailable stations and their dependent source records are removed.
 
+Discovery saves the official NGP 2021 catchment boundary as WGS84 GeoJSON in
+`data/catchments/<basin-id>.geojson` (under `FLOWMORROW_DATA_DIR` when configured).
+Each successful fetch atomically replaces that basin's snapshot. If the WFS fetch
+fails, discovery uses the last valid saved boundary and reports this in its log;
+without a valid snapshot, boundary discovery fails as before. Reload does not
+delete saved boundaries.
+
+Both Daily and Hourly station maps have a dropdown inside the map:
+**OpenTopoMap** (default) or **OpenTopoMap + API Catchment Area**, which outlines
+and lightly shades the saved boundary behind station markers. Before the first
+successful boundary fetch, the dropdown indicates that no boundary is saved.
+The overlay works from local data; background map tiles still require internet.
+
 ### Import hourly discharge
 
 Place the extracted `*-discharge-hourly.csv` files and `station-manifest.csv` in

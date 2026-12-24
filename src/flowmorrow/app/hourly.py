@@ -9,7 +9,7 @@ from flowmorrow.app.stations import (
     daily_measurement_fields, selected_station_ids, station_measurement_fields,
     station_rows, station_table_layout,
 )
-from flowmorrow.app.views import station_map, station_map_panel
+from flowmorrow.app.views import station_map, station_map_panel, restore_map_overlay
 from flowmorrow.hourly import HourlyImporter
 from flowmorrow.hourly_weather import HourlyWeatherDownloader
 
@@ -204,8 +204,14 @@ def register_callbacks(app, database, map_builder=station_map, sync_manager=None
         Input("river-selector", "value"),
         Input("hourly-selection-status", "children"),
         Input("hourly-weather-selection-status", "children"),
+        Input("sync-poll", "n_intervals"),
+        Input("sync-request", "data"),
+        State("hourly-station-map", "relayoutData"),
     )
-    def update_map(_stations, river, _water_status=None, _weather_status=None):
+    def update_map(_stations, river, _water_status=None, _weather_status=None,
+                   _ticks=None, _request=None, relayout=None):
         stations = [{**s, "measurement_details": False}
                     for s in database.hourly_stations(river)]
-        return map_builder(stations, [s["id"] for s in stations if s["sync_enabled"]], river)
+        return restore_map_overlay(
+            map_builder(stations, [s["id"] for s in stations if s["sync_enabled"]], river),
+            relayout)

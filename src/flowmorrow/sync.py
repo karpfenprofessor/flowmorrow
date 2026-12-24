@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from flowmorrow.formatting import measurement_label
 from flowmorrow.providers.catchment import CatchmentClient, catalogue_url, parse_measurements
+from flowmorrow.providers.ehyd import EhydClient
 from flowmorrow.storage.database import now
 from flowmorrow.rivers import get_river
 
@@ -90,6 +91,9 @@ class SyncManager:
         client = None
         try:
             client = self.client_factory()
+            if isinstance(client, EhydClient):
+                client.catchment_directory = db.directory
+                client.catchment_log = lambda message: db.log_discovery(run_id, message)
             stations = client.discover(river)
             db.save_stations(stations, river, kinds=getattr(client, "discovered_kinds", None),
                              unavailable_ids=getattr(client, "unavailable_station_ids", ()))

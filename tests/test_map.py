@@ -8,6 +8,25 @@ from test_weather import weather_station
 
 
 class StationMapTests(unittest.TestCase):
+    def test_in_map_dropdown_adds_boundary_layers_without_changing_station_markers(self):
+        boundary = {
+            "type": "Feature", "properties": {},
+            "geometry": {"type": "Polygon", "coordinates": [
+                [[12, 46], [14, 46], [14, 48], [12, 46]],
+            ]},
+        }
+        figure = station_map([dict(station(), status="active")], [], boundary=boundary)
+        menu = figure.layout.updatemenus[0]
+        self.assertEqual(menu.active, 0)
+        self.assertEqual(menu.buttons[0].label, "OpenTopoMap")
+        self.assertEqual(menu.buttons[1].label, "OpenTopoMap + API Catchment Area")
+        self.assertFalse(figure.layout.map.layers)
+        layers = menu.buttons[1].args[0]["map.layers"]
+        self.assertEqual([layer["type"] for layer in layers], ["fill", "line"])
+        self.assertTrue(all(layer["source"] == boundary and layer["below"] == "traces"
+                            for layer in layers))
+        self.assertEqual(len(figure.data), 1)
+
     def test_background_uses_opentopomap_with_attribution_and_native_zoom_limit(self):
         style = station_map_style()
         self.assertNotIn("sprite", style)

@@ -81,7 +81,16 @@ def station_map_style():
     }
 
 
-def station_map(stations, selected, river="gail", include_measurements=True):
+def restore_map_overlay(figure, relayout):
+    """Keep the user's overlay choice during selection changes and discovery polls."""
+    if relayout and relayout.get("map.layers") and figure.layout.updatemenus:
+        layers = figure.layout.updatemenus[0].buttons[1].args[0]["map.layers"]
+        figure.update_layout(map_layers=layers)
+        figure.layout.updatemenus[0].active = 1 if layers else 0
+    return figure
+
+
+def station_map(stations, selected, river="gail", include_measurements=True, boundary=None):
     config = get_river(river)
     fig = go.Figure()
     for kind, status, color in [
@@ -118,6 +127,26 @@ def station_map(stations, selected, river="gail", include_measurements=True):
         margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=420,
         uirevision=f"{river}-map", showlegend=False, clickmode="none",
     )
+    layers = []
+    if boundary is not None:
+        for layer_type, opacity in (("fill", 0.14), ("line", 0.9)):
+            layer = {
+                "sourcetype": "geojson", "source": boundary, "type": layer_type,
+                "color": "#16754b", "opacity": opacity, "below": "traces",
+            }
+            if layer_type == "line":
+                layer["line"] = {"width": 2}
+            layers.append(layer)
+    fig.update_layout(updatemenus=[{
+        "type": "dropdown", "direction": "down", "active": 0,
+        "x": 0.99, "y": 0.88, "xanchor": "right", "yanchor": "top",
+        "buttons": [
+            {"label": "OpenTopoMap", "method": "relayout", "args": [{"map.layers": []}]},
+            {"label": "OpenTopoMap + API Catchment Area" if boundary is not None else
+                      "API Catchment Area (not saved yet)",
+             "method": "relayout", "args": [{"map.layers": layers}]},
+        ],
+    }])
     return fig
 
 

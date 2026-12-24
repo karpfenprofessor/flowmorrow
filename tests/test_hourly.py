@@ -223,6 +223,7 @@ class HourlyAppTests(unittest.TestCase):
         self.assertEqual({value["id"] for value in map_callback["inputs"]}, {
             "stations-data", "river-selector", "hourly-selection-status",
             "hourly-weather-selection-status",
+            "sync-poll", "sync-request",
         })
         figure = callback(self.app, "hourly-station-map.figure")([], "gail")
         traces = {tuple(trace.customdata): trace for trace in figure.data}

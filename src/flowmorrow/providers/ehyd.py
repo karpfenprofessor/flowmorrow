@@ -13,6 +13,8 @@ from shapely.ops import unary_union
 from shapely import make_valid
 
 from flowmorrow.rivers import get_river
+from flowmorrow.storage.catchments import load_boundary, save_boundary
+from shapely.geometry import shape
 
 
 SERVICES = "https://ehyd.gv.at/services"
@@ -149,6 +151,8 @@ def basin_geometry(body: bytes):
 
 class EhydClient:
     def __init__(self):
+        self.catchment_directory = None
+        self.catchment_log = lambda message: None
         self.http = httpx.Client(
             timeout=90, follow_redirects=True,
             headers={"User-Agent": "Flowmorrow/0.1 (local historical data viewer)"},
@@ -173,10 +177,22 @@ class EhydClient:
             '</fes:ValueReference><fes:Literal>' + config.basin_id +
             '</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>'
         )
-        return basin_geometry(self.get(BASIN_WFS, params={
-            "service": "WFS", "version": "2.0.0", "request": "GetFeature",
-            "typeNames": "hy-p:DrainageBasin", "filter": filter_xml,
-        }).content)
+        try:
+            geometry = basin_geometry(self.get(BASIN_WFS, params={
+                "service": "WFS", "version": "2.0.0", "request": "GetFeature",
+                "typeNames": "hy-p:DrainageBasin", "filter": filter_xml,
+            }).content)
+        except Exception:
+            cached = (load_boundary(self.catchment_directory, river)
+                      if self.catchment_directory is not None else None)
+            if cached is None:
+                raise
+            self.catchment_log("WFS boundary fetch failed; using the last saved NGP catchment boundary.")
+            return shape(cached["geometry"])
+        if self.catchment_directory is not None:
+            save_boundary(self.catchment_directory, river, geometry, BASIN_WFS)
+            self.catchment_log(f"Saved NGP catchment boundary for {config.label} ({config.basin_id}).")
+        return geometry
 
     def discover(self, river="gail", basin=None):
         config = get_river(river)
