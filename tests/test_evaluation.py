@@ -10,7 +10,7 @@ from unittest.mock import patch
 from dash import no_update
 import numpy as np
 
-from flowmorrow.app import create_app
+from helpers import model_component_app as create_app, fixture_drainage
 from flowmorrow.app.evaluation import lead_chart, replay_chart
 from flowmorrow.forecasting.evaluation import chart_window, date_window, model_options, replay
 from flowmorrow.forecasting.training import (
@@ -23,6 +23,7 @@ from test_training import seed_snapshot
 
 class EvaluationTests(unittest.TestCase):
     def setUp(self):
+        fixture_drainage(self)
         self.temp = TemporaryDirectory()
         self.db = Database(self.temp.name)
         self.addCleanup(self.temp.cleanup)

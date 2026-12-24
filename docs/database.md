@@ -107,7 +107,7 @@ erDiagram
 
 ## Application migrations
 
-One-time startup migrations and pending legacy file deletions. Database cleanup commits once; failed file deletions are retried without clearing measurements again.
+One-time startup migrations and pending legacy file deletions. Database cleanup commits once; failed file deletions are retried without clearing measurements again. Model artifact retirement has its own one-time inventory.
 
 ```mermaid
 erDiagram
@@ -116,6 +116,9 @@ erDiagram
         BOOLEAN completed
     }
     legacy_cleanup_files {
+        VARCHAR relative_path PK
+    }
+    model_cleanup_files {
         VARCHAR relative_path PK
     }
 ```

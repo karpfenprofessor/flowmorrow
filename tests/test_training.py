@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from dash import no_update
 import numpy as np
 
-from flowmorrow.app import create_app
+from helpers import model_component_app as create_app, fixture_drainage
 from flowmorrow.app.training import input_preview
 from flowmorrow.drainage import upstream_gauges
 from flowmorrow.forecasting.training import (
@@ -53,6 +53,7 @@ def seed_snapshot(db, hours=720):
 
 class TrainingTests(unittest.TestCase):
     def setUp(self):
+        fixture_drainage(self)
         self.temp = TemporaryDirectory()
         self.db = Database(self.temp.name)
         self.addCleanup(self.temp.cleanup)

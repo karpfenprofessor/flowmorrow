@@ -72,7 +72,7 @@ class LegacyCleanupTests(unittest.TestCase):
         retained = [
             "csv/personal.csv", "csv/notes.json", "hourly/extracted/notes.txt",
             "hourly/extracted/custom.csv", "hourly/weather/raw/notes.json",
-            "catchments/901870010.geojson", "models/gail/hourly/1/current.json",
+            "catchments/901870010.geojson", "models/gail/hourly/1/notes.json",
         ]
         for relative in generated + retained:
             path = self.directory / relative
@@ -182,9 +182,9 @@ class LegacyCleanupTests(unittest.TestCase):
     def test_pending_inventory_cannot_delete_unrelated_paths(self):
         self.legacy_fixture()
         retire_measurements(self.db)
-        path = self.directory / "models/gail/hourly/1/current.json"
+        path = self.directory / "models/gail/hourly/1/notes.json"
         self.db.execute("UPDATE app_migrations SET completed=false")
-        self.db.execute("INSERT INTO legacy_cleanup_files VALUES ('models/gail/hourly/1/current.json')")
+        self.db.execute("INSERT INTO legacy_cleanup_files VALUES ('models/gail/hourly/1/notes.json')")
         with self.assertRaises(ValueError):
             retire_measurements(self.db)
         self.assertEqual(path.read_text(), "fixture")

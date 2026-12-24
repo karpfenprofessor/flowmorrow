@@ -52,3 +52,28 @@ def find(component, target):
         if result is not None:
             return result
     return None
+
+
+def model_component_app(database, discovery_manager=None):
+    """Mount retained model components for isolated tests, not the shipped app."""
+    from flowmorrow.app import create_app
+    from flowmorrow.app import preparation, training, evaluation
+
+    app = create_app(database, discovery_manager)
+    tabs = find(app.layout, "model-tabs").children
+    for tab, module in zip(tabs, (preparation, training, evaluation)):
+        tab.children = [module.layout()]
+        module.register_callbacks(app, database)
+    return app
+
+
+def fixture_drainage(test):
+    """Synthetic test-only topology; production has no application-curated links."""
+    from unittest.mock import patch
+
+    context = patch.dict("flowmorrow.drainage.DRAINAGE", {
+        "gail": {"212613": "212647", "212647": "212670", "212670": "212753",
+                 "212753": "212787", "212761": "212787", "212787": None},
+    }, clear=True)
+    context.start()
+    test.addCleanup(context.stop)

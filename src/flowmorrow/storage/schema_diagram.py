@@ -53,8 +53,9 @@ SECTIONS = (
     Section(
         "Application migrations",
         "One-time startup migrations and pending legacy file deletions. Database cleanup commits "
-        "once; failed file deletions are retried without clearing measurements again.",
-        ("app_migrations", "legacy_cleanup_files"),
+        "once; failed file deletions are retried without clearing measurements again. "
+        "Model artifact retirement has its own one-time inventory.",
+        ("app_migrations", "legacy_cleanup_files", "model_cleanup_files"),
     ),
     Section(
         "Prepared data and forecasts",

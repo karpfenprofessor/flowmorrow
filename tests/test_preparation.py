@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from dash import no_update
 
-from flowmorrow.app import create_app
+from helpers import model_component_app as create_app
 from flowmorrow.app.preparation import (
     filter_measurements, retained_selection, selected_inputs, selection_preview, table_rows,
 )

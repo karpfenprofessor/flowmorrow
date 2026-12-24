@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import plotly.graph_objects as go
 
-from flowmorrow.app import create_app
+from helpers import model_component_app as create_app
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import DiscoveryManager
 from helpers import seed_series, series, station, weather_station
