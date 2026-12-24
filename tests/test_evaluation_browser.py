@@ -26,6 +26,14 @@ class EvaluationBrowserTests(unittest.TestCase):
             db = Database(directory)
             self.addCleanup(db.close)
             seed_snapshot(db, hours=2400)
+            for old, new in [
+                ("target", "212647:discharge:hourly"),
+                ("upstream", "212613:discharge:hourly"),
+                ("rain", "geosphere:1:klima-v2-1h:rr"),
+                ("temp", "geosphere:1:klima-v2-1h:tl"),
+            ]:
+                for table in ("prepared_measurements", "prepared_observations"):
+                    db.execute(f"UPDATE {table} SET series_id=? WHERE series_id=?", [new, old])
             with patch("flowmorrow.forecasting.training.MODEL_PARAMETERS",
                        {"n_estimators": 3, "n_jobs": 1, "verbosity": -1}):
                 TrainingManager(db).start("gail", "212647", "fixture", background=False,
@@ -125,6 +133,14 @@ class EvaluationBrowserTests(unittest.TestCase):
                         page.locator("#evaluation-previous").click()
                         expect(page.locator("#evaluation-dates input").first).to_have_value("2024-01-01")
                         expect(page.locator("#evaluation-dates input").nth(1)).to_have_value("2024-01-10")
+                        # Provider series IDs contain colons; unmounting must still clean up the graph.
+                        page.get_by_text("Forecast", exact=True).click()
+                        expect(page.locator("#main-tabs .tab--selected")).to_have_text("Forecast")
+                        expect(page.locator("#forecast-tabs")).to_be_visible()
+                        page.get_by_text("Model", exact=True).click()
+                        expect(page.locator("#evaluation-model-status")).to_contain_text("fixture")
+                        page.get_by_text("Evaluation", exact=True).click()
+                        expect(page.locator("#evaluation-chart .js-plotly-plot")).to_be_visible()
                         field = page.locator("#river-selector input")
                         field.fill("Isel")
                         page.locator(".VirtualizedSelectOption").filter(has_text="Isel").click()
