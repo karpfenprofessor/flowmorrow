@@ -31,6 +31,9 @@ metadata and the catchment boundary, **not measurement listings or readings**.
 Stations inside or on the catchment boundary are included even when eHYD marks
 them closed or GeoSphere marks them inactive (or omits the active flag). These
 provider flags remain in station metadata; stations without coordinates are skipped.
+The tables' **Official status** and map tooltips show **Closed** for closed water
+stations, **Inactive** for inactive weather stations, and **Unknown** when weather
+activity is not supplied. These labels do not affect catalogue visibility or selection.
 
 The map is followed by independently collapsible **Water Stations** and
 **Weather Stations** tables. Checkboxes save one selection per river for

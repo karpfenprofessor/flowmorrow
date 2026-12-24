@@ -7,6 +7,7 @@ from dash import dcc, html
 import plotly.graph_objects as go
 
 from flowmorrow.rivers import get_river
+from flowmorrow.formatting import station_status
 
 
 PARAMETERS = {
@@ -107,11 +108,11 @@ def station_map(stations, selected, river="gail", include_measurements=True, bou
         for station in group:
             show_measurements = (include_measurements
                                  and station.get("measurement_details", True))
-            station_status = (station["status"] if show_measurements else
-                              "Closed" if station["closed"] else "Active")
+            display_status = (station["status"] if show_measurements else
+                              station_status(station))
             text = (f"Name: {station['name']}"
                     f"<br>ID: {station['id']}"
-                    f"<br>Status: {station_status}")
+                    f"<br>Status: {display_status}")
             hover.append(text)
         fig.add_trace(go.Scattermap(
             lon=[s["lon"] for s in group], lat=[s["lat"] for s in group],

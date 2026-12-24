@@ -4,7 +4,7 @@ import json
 
 from dash import dash_table
 
-from flowmorrow.formatting import measurement_label
+from flowmorrow.formatting import measurement_label, station_status
 
 
 def station_table_layout(weather=False, table_id=None):
@@ -36,8 +36,9 @@ def station_table_layout(weather=False, table_id=None):
             "watercourse": "Combined histories join station records. Do not select both a combined "
                            "history and its components. Elevation is in metres." if weather else
                            "Station watercourse.",
-            "official_status": "Whether the station is active or closed, not whether "
-                               "historical measurements are available.",
+            "official_status": "Provider status: active, closed (water), inactive (weather), "
+                               "or unknown when weather activity is not supplied. "
+                               "Not whether historical measurements are available.",
             "catalogue": "Whether the station has an available provider catalogue entry.",
             **measurement_help,
         },
@@ -81,7 +82,7 @@ def station_rows(stations, measurement_formatter=station_measurement_fields):
         "id": f"{s['river_id']}:{s['id']}", "station_id": s["id"].removeprefix("geosphere:"),
         "name": s["name"], "watercourse": weather_description(s) if s.get("kind") == "weather"
                                         else s["watercourse"],
-        "official_status": "Closed" if s["closed"] else "Active",
+        "official_status": station_status(s),
         "catalogue": "Available" if s["catalog_available"] else "Unavailable",
         **measurement_formatter(s),
     } for s in stations]
