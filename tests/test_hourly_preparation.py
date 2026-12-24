@@ -10,7 +10,7 @@ from unittest.mock import patch
 import duckdb
 from dash import no_update
 
-from flowmorrow.app import create_app
+from helpers import model_component_app as create_app
 from flowmorrow.app.preparation import selected_inputs
 from flowmorrow.preparation import PreparationManager
 from flowmorrow.storage.database import Database

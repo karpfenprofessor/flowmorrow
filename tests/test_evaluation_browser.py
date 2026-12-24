@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import plotly.graph_objects as go
 
-from flowmorrow.app import create_app
+from helpers import model_component_app as create_app, fixture_drainage
 from flowmorrow.forecasting.training import TrainingManager
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import DiscoveryManager
@@ -18,6 +18,9 @@ from test_training import seed_snapshot
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
                      "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
 class EvaluationBrowserTests(unittest.TestCase):
+    def setUp(self):
+        fixture_drainage(self)
+
     def test_discharge_click_preserves_zoom_and_switching_rivers_clears_replay(self):
         from playwright.sync_api import sync_playwright, expect
         from werkzeug.serving import make_server

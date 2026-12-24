@@ -1,4 +1,4 @@
-"""Manually curated next-downstream gauge links, scoped to each catchment.
+"""Dormant connectivity helpers for the retained model components.
 
 Keys and targets are eHYD/HZB station IDs, not station names or display order.
 None marks the terminal gauge in the configured network, not the physical
@@ -9,16 +9,8 @@ Links describe connectivity only, not travel times or discharge aggregation.
 from flowmorrow.rivers import get_river
 
 
-DRAINAGE = {
-    "gail": {
-        "212613": "212647",  # Maria Luggau-Moos -> Mauthen
-        "212647": "212670",  # Mauthen -> Rattendorf
-        "212670": "212753",  # Rattendorf -> Nötsch
-        "212753": "212787",  # Nötsch -> Federaun
-        "212761": "212787",  # Thörl (Gailitz) -> Federaun, joining below Nötsch
-        "212787": None,      # Federaun: terminal configured gauge
-    },
-}
+# No application-curated ordering. Future connectivity will come from LamaH.
+DRAINAGE = {}
 
 
 def get_drainage(river_id):

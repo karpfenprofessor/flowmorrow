@@ -30,8 +30,8 @@ GeoSphere weather stations, including tributaries. Discovery fetches station
 metadata and the catchment boundary, **not measurement listings or readings**.
 
 The map is followed by independently collapsible **Water Stations** and
-**Weather Stations** tables. Checkboxes save one selection per river, shared by
-Catchment Area, Model input filtering and weather forecasts. Existing
+**Weather Stations** tables. Checkboxes save one selection per river for
+Catchment Area and weather forecasts, retained for future Model workflows. Existing
 Catchment Area/Hourly selections are retained; old Daily flags are removed.
 New stations start unchecked. Selection changes do not download or delete data.
 Stored hourly coverage columns remain, but are empty after the source cleanup.
@@ -59,22 +59,34 @@ and lightly shades the saved boundary behind station markers. Before the first
 successful boundary fetch, the dropdown indicates that no boundary is saved.
 The overlay works from local data; background map tiles still require internet.
 
-## Drainage configuration
+## Model workflows (unfinished)
 
-`src/flowmorrow/drainage.py` contains manually curated, catchment-specific
-next-downstream gauge links keyed by eHYD/HZB station IDs. Read them with
-`get_drainage("gail")`. The Gail main stem is Maria Luggau-Moos → Mauthen →
-Rattendorf → Nötsch → Federaun. Thörl on the Gailitz also points to Federaun:
-its tributary joins below Nötsch, rather than flowing through that gauge.
+**Model → Preparation**, **Training** and **Evaluation** are currently inactive
+placeholders pending LamaH integration. Their existing layouts, UI components and
+supporting helpers remain in the codebase for reuse, but the app does not mount
+their controls, register their callbacks or start model workers.
 
-A `None` target marks the terminal **configured gauge**, not the physical
-catchment outlet. An absent station means unmapped connectivity; Isel is not
-mapped yet. Faak-Poglitsch and Presseggen-See are intentionally omitted.
-Training uses these links to resolve upstream inputs automatically. They are
-not travel times or instructions to sum discharge, and do not change station
-selections, preparation or stored measurements.
+The manually curated gauge ordering has been removed. Catchment discovery,
+geographic boundary filtering, station selections and weather forecasts are
+unchanged. No LamaH importer or replacement connectivity is implemented yet.
 
-## Prepare and chart hourly data
+On the next startup, a separate one-time migration removes Flowmorrow-generated
+saved model manifests, UUID-named LightGBM artifacts and temporary manifests from
+the configured `data/models/<river>/hourly/<numeric-station-id>/` directories and
+their `config-<selection-id>` directories. Unrelated files are retained; cleanup
+never follows symlinks or junctions or deletion paths from manifests. Failed
+deletions are retried without repeating source-measurement cleanup.
+Saved prepared snapshots, source measurements added after the earlier cleanup,
+station selections, boundaries and forecasts are preserved.
+
+### Retained component reference (not currently available in the app)
+
+The following describes the dormant components for future adaptation, not active
+user workflows. References to drainage configuration below describe the former
+implementation; no production gauge mapping is currently supplied. Saved models
+from that implementation are retired by the migration above.
+
+### Prepare and chart hourly data (dormant)
 
 Open **Model → Preparation**. All Model pages now operate on hourly data only;
 there is no Daily/Hourly toggle or frequency column.
@@ -115,7 +127,7 @@ Hourly charts initially show the last 31 calendar days and label the saved time
 basis, with hours in hover text. The snapshot survives restarts and later
 source-data revisions until you prepare again.
 
-## Train an hourly discharge model
+### Train an hourly discharge model (dormant)
 
 Open **Model → Training**. Choose a prepared
 water station and click **Train model**. The dropdown lists gauges with valid
@@ -167,15 +179,14 @@ atomically replaces that manifest; training or saving failures retain the previo
 model. After successful publication, older generated model files for that station
 are removed. Cleanup failures are reported in Training without deactivating the
 new model; a later successful retrain retries cleanup. Other selections, stations
-and unrelated files are untouched. Existing station-level `current.json` models
-remain available without migration. The saved model can be reloaded with
+and unrelated files are untouched. The dormant saved-model helper is
 `flowmorrow.forecasting.training.load_model(database, river, station_id)`,
 which returns the most recently trained LightGBM Booster and its manifest.
 Pass an optional `config_id` to load a specific selection; `saved_models` lists
 the available manifests and their configuration IDs. Live discharge predictions
 from weather forecasts are a subsequent feature.
 
-## Evaluate a saved hourly model
+### Evaluate a saved hourly model (dormant)
 
 Open **Model → Evaluation**. Choose a station, a saved
 input configuration in the **Model** dropdown, and an inclusive date range.
@@ -249,12 +260,16 @@ migration preserves hourly source data and does not rescan previously cleaned
 file directories. Any pending file deletions from the earlier cleanup still retry.
 Both upgrades also support installations that skipped the previous release.
 
+The separate model-retirement migration now removes recognized saved model
+artifacts as described under **Model workflows (unfinished)**.
+
 **Preserved:** Hourly prepared snapshots (including run IDs, copied source values and fill provenance),
-trained model files and evaluation results, station metadata and discovery logs,
+station metadata and discovery logs,
 Catchment Area selections, cached boundaries, saved forecasts and unrelated files.
 The cleanup does not follow symlinks/junctions or delete files at arbitrary paths
 recorded in old database rows. Make a separate backup before upgrading if you
-want to retain any removed source data; the app does not create one automatically.
+want to retain removed source data or model artifacts; the app does not create
+one automatically.
 
 Each schema migration is transactional. The source cleanup commits once. A persistent inventory retries failed file
 deletions on later startups without clearing source tables again. Files added
@@ -274,7 +289,7 @@ For a quick smoke run, check startup, migration safety, discovery and forecasts:
 
 ```powershell
 uv run --locked python -m unittest discover -s tests `
-  -k AppLayoutTests -k LegacyCleanupTests -k HourlySchemaMigrationTests `
+  -k AppLayoutTests -k LegacyCleanupTests -k ModelCleanupTests -k HourlySchemaMigrationTests `
   -k DiscoveryTests -k ForecastTests
 ```
 

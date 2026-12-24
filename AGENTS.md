@@ -16,10 +16,10 @@ Paths below are relative to `src/flowmorrow/`.
 | `rivers.py` | River identifiers and catchment configuration. |
 | `providers/` | Station catalogue and boundary discovery (`ehyd.py`, `geosphere.py`), plus weather forecasts. |
 | `sync.py` | Coordinate station-only background discovery and progress. |
-| `storage/database.py`, `storage/legacy_cleanup.py`, `storage/hourly_migration.py` | DuckDB schema, migrations, cleanup, queries and hourly prepared snapshots. |
+| `storage/database.py`, `storage/legacy_cleanup.py`, `storage/hourly_migration.py`, `storage/model_cleanup.py` | DuckDB schema, migrations, scoped cleanup, queries and hourly prepared snapshots. |
 | `storage/schema_diagram.py` | Generate [docs/database.md](docs/database.md) and declare its app-level table relationships. |
 | `preparation.py` | Validate overlapping dates and manage background preparation. `app/preparation.py` is its UI. |
-| `forecasting/` | Hourly discharge model training and read-only evaluation. |
+| `forecasting/` | Dormant hourly model helpers retained for future LamaH integration. Model tabs currently show placeholders; keep their reusable UI components. |
 
 Use the existing stack (uv, Dash, Plotly, DuckDB, pandas, httpx and Shapely).
 Follow the nearest existing workflow before adding a dependency or abstraction.
@@ -44,6 +44,11 @@ update the README when commands or user-visible behavior change.
   prepared tables have no frequency column. Keep hourly run IDs, values and
   provenance intact so existing models and replay remain compatible. Never
   repeat the earlier source cleanup on installations that already ran it.
+- **Model retirement:** The separate one-time model cleanup removes only recognized
+  app-generated artifacts within configured model directories. Preserve prepared
+  snapshots, selections, discovery, forecasts and unrelated files; never traverse
+  links/junctions or use manifest paths as deletion targets. No hand-curated
+  production gauge ordering remains.
 - **Preparation:** Align hourly inputs over their inclusive common valid range.
   Preserve discharge gaps and hourly weather fill provenance. Replace only the selected river's snapshot on success; a
   failed preparation must keep the previous snapshot and source measurements.

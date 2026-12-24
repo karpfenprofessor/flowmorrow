@@ -145,6 +145,9 @@ class HourlySchemaMigrationTests(unittest.TestCase):
         self.assertEqual(self.db.query("SELECT * FROM series"), [{"future_data": "keep"}])
 
     def test_existing_model_files_and_replay_survive_frequency_removal(self):
+        # Isolate the older hourly migration from the separate model retirement.
+        from helpers import fixture_drainage
+        fixture_drainage(self)
         seed_snapshot(self.db)
         manager = TrainingManager(self.db)
         with patch("flowmorrow.forecasting.training.MODEL_PARAMETERS",

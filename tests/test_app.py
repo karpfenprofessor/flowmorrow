@@ -48,9 +48,21 @@ class AppLayoutTests(unittest.TestCase):
 
     def test_model_has_no_frequency_switch_or_frequency_column(self):
         self.assertIsNone(find(self.app.layout, "model-frequency-toggle"))
-        columns = find(self.app.layout, "preparation-measurements").columns
+        from flowmorrow.app.preparation import layout
+        columns = find(layout(), "preparation-measurements").columns
         self.assertNotIn("frequency", [column["id"] for column in columns])
         self.assertFalse(any("historical-tabs.value" in key for key in self.app.callback_map))
+
+    def test_model_tabs_are_placeholders_without_workers_or_callbacks(self):
+        for name in ("preparation", "training", "evaluation"):
+            self.assertIsNotNone(find(self.app.layout, f"model-{name}-placeholder"))
+            self.assertFalse(hasattr(self.app, f"flowmorrow_{name}"))
+            self.assertFalse(any(
+                dependency["id"].startswith(name + "-")
+                for entry in self.app.callback_map.values()
+                for dependency in entry["inputs"] + entry["state"]))
+        for retired in ("preparation-start", "training-start", "evaluation-chart"):
+            self.assertIsNone(find(self.app.layout, retired))
 
     def test_idle_and_busy_discovery_polling(self):
         refresh = callback(self.app, "stations-data.data")

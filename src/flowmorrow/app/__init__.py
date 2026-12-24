@@ -5,15 +5,20 @@ from uuid import uuid4
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from flowmorrow import __version__
-from flowmorrow.app import catchment_area, evaluation, training, weather
-from flowmorrow.app.preparation import (
-    layout as preparation_layout, register_callbacks as register_preparation_callbacks,
-)
+from flowmorrow.app import catchment_area, weather
 from flowmorrow.app.views import station_map
 from flowmorrow.storage.database import Database
 from flowmorrow.storage.catchments import load_boundary
 from flowmorrow.sync import DiscoveryManager
 from flowmorrow.rivers import RIVERS, get_river
+
+
+def model_placeholder(title):
+    """Keep the original model layouts dormant until the LamaH workflow is ready."""
+    return html.Section([
+        html.H2(title),
+        html.P("Not available yet. Model workflows will return after LamaH data integration."),
+    ], className="panel", id=f"model-{title.lower()}-placeholder")
 
 
 def create_app(database=None, discovery_manager=None) -> Dash:
@@ -63,11 +68,11 @@ def create_app(database=None, discovery_manager=None) -> Dash:
             dcc.Tab(label="Model", value="model", children=[
                 dcc.Tabs(id="model-tabs", value="preparation", mobile_breakpoint=0,
                          parent_className="model-subtabs", children=[
-                    dcc.Tab(label="Preparation", value="preparation", children=[preparation_layout()],
+                    dcc.Tab(label="Preparation", value="preparation", children=[model_placeholder("Preparation")],
                             className="model-subtab", selected_className="model-subtab--selected"),
-                    dcc.Tab(label="Training", value="training", children=[training.layout()],
+                    dcc.Tab(label="Training", value="training", children=[model_placeholder("Training")],
                             className="model-subtab", selected_className="model-subtab--selected"),
-                    dcc.Tab(label="Evaluation", value="evaluation", children=[evaluation.layout()],
+                    dcc.Tab(label="Evaluation", value="evaluation", children=[model_placeholder("Evaluation")],
                             className="model-subtab", selected_className="model-subtab--selected"),
                 ]),
             ]),
@@ -163,9 +168,6 @@ def create_app(database=None, discovery_manager=None) -> Dash:
             run_id or "no-discovery", run_id, "true" if busy else "false", not busy,
         )
 
-    register_preparation_callbacks(app, database)
-    training.register_callbacks(app, database)
-    evaluation.register_callbacks(app, database)
     catchment_area.register_callbacks(app, database, cached_station_map)
     weather.register_callbacks(app, database)
     return app

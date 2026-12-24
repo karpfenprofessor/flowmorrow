@@ -14,6 +14,7 @@ import pandas as pd
 from flowmorrow.rivers import RIVERS, get_river
 from flowmorrow.preparation import common_range, step_count
 from flowmorrow.storage.legacy_cleanup import retire_measurements
+from flowmorrow.storage.model_cleanup import retire_models
 from flowmorrow.storage.hourly_migration import PREPARED_SCHEMA, migrate_hourly_preparation
 
 
@@ -84,6 +85,7 @@ class Database:
         """, [now()])
         retire_measurements(self)
         migrate_hourly_preparation(self)
+        retire_models(self)
 
     @contextmanager
     def transaction(self):
