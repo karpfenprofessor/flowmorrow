@@ -1,6 +1,7 @@
 """Interactive saved-model replay and independent, pre-refit holdout metrics."""
 
 from datetime import timedelta
+from hashlib import sha256
 
 from dash import Input, Output, State, ctx, dcc, html, no_update
 from lightgbm.basic import LightGBMError
@@ -20,6 +21,11 @@ def empty_chart(message):
                           showarrow=False)
     figure.update_layout(template="plotly_white", height=350)
     return figure
+
+
+def trace_uid(series_id):
+    # Plotly uses the uid as a CSS class selector when cleaning up a graph.
+    return f"series-{sha256(series_id.encode('utf-8')).hexdigest()[:16]}"
 
 
 def layout():
@@ -98,7 +104,7 @@ def replay_chart(inputs, observations, start, end, scope, prediction=None):
         downstream = row in inputs.get("downstream", [])
         if downstream:
             name += " · downstream reference (not a model input)"
-        common = dict(x=grid, y=values.value.tolist(), name=name, uid=row["series_id"])
+        common = dict(x=grid, y=values.value.tolist(), name=name, uid=trace_uid(row["series_id"]))
         if row["parameter"] == "precipitation":
             figure.add_trace(go.Bar(**common, opacity=0.65,
                                    customdata=values.fill_method.fillna("observed").tolist(),

@@ -1,6 +1,7 @@
 """Offline saved-model replay, leakage, chart and callback regression coverage."""
 
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -161,6 +162,30 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual((last - first).days, 45)
         with self.assertRaisesRegex(ValueError, "end date"):
             chart_window(self.db, "gail", "212647", self.filename, "2024-01-05", "2024-01-04")
+
+    def test_trace_uids_are_stable_and_css_safe_for_provider_series_ids(self):
+        _, inputs, observations, start, end = chart_window(
+            self.db, "gail", "212647", self.filename, "2024-01-04", "2024-01-06")
+        renames = {
+            "target": "212647:discharge:hourly",
+            "upstream": "212613:discharge:hourly",
+            "rain": "geosphere:1:klima-v2-1h:rr",
+            "temp": "geosphere:1:klima-v2-1h:tl",
+        }
+        inputs = {
+            **inputs,
+            "target": {**inputs["target"], "series_id": renames[inputs["target"]["series_id"]]},
+            "upstream": [{**row, "series_id": renames[row["series_id"]]} for row in inputs["upstream"]],
+            "weather": [{**row, "series_id": renames[row["series_id"]]} for row in inputs["weather"]],
+        }
+        observations = observations.assign(series_id=observations["series_id"].map(renames))
+        first = replay_chart(inputs, observations, start, end, "scope")
+        second = replay_chart(inputs, observations, start, end, "scope")
+        uids = [trace.uid for trace in first.data]
+        self.assertTrue(uids)
+        self.assertTrue(all(re.fullmatch(r"series-[0-9a-f]{16}", uid) for uid in uids))
+        self.assertEqual(len(uids), len(set(uids)))
+        self.assertEqual(uids, [trace.uid for trace in second.data])
 
     def test_downstream_references_are_hidden_and_not_model_inputs(self):
         self.db.execute("""
