@@ -63,8 +63,9 @@ without a valid snapshot, boundary discovery fails as before. Reload does not
 delete saved boundaries.
 
 The Catchment Area Map has a dropdown in its upper-right corner, without a Plotly toolbar:
-**OpenTopoMap** (default) or **OpenTopoMap + API Catchment Area**, which outlines
-and lightly shades the saved boundary behind station markers. Before the first
+**LamaH B Basins (selected stations)** is the default overlay, over OpenTopoMap.
+The map is 550 px tall. Choose **OpenTopoMap** alone or **OpenTopoMap + API Catchment Area**,
+which outlines and lightly shades the saved boundary behind station markers. Before the first
 successful boundary fetch, the dropdown indicates that no boundary is saved.
 The overlay works from local data; background map tiles still require internet.
 
@@ -79,7 +80,7 @@ ambiguous or missing
 matches are listed rather than guessed. No time series are imported.
 The controls use two rows, with A/B buttons on the left and their collapsible
 **LamaH A log** and **LamaH B log** on the right (stacked on narrow screens). Logs
-contain load results or errors, plus the active river's station names, eHYD IDs,
+contain errors and a matched/unmatched summary, plus the active river's station names, eHYD IDs,
 basin IDs and unmatched entries. No standalone load-status labels are shown.
 
 Polygons are reprojected to WGS84 GeoJSON and saved in
@@ -92,10 +93,22 @@ Reload creates new files and removes the previous generation's generated files,
 without deleting unrelated files or following links/junctions. Loading one river
 or basin type does not modify the other river's or basin type's files.
 The **LamaH A Basins (selected stations)** and **LamaH B Basins (selected stations)**
-map options show only checked water stations in the active river, using amber for
-A and green for B. Check at least one
+map options show only checked water stations in the active river. A uses uniform
+dark purple; B progresses from darkest violet at order 1 (headwaters) to pale lavender
+downstream using the published hierarchy. B uses stronger 60% fills and thin dark
+outlines to distinguish basins; A retains its translucent 32% fills.
+Colours stay stable when station selections change. Older saved B polygons use
+uniform purple until reloaded. Check at least one
 matched station to see polygons. API and LamaH overlays are separate menu choices.
 A polygons cover the full upstream catchment of each gauge and can overlap.
+Loading **LamaH B Basins** also reads `topology/Gauge_hierarchy.csv`, stores the
+LamaH gauge ID and hierarchy level in `stations`, and resolves direct upstream/downstream
+links to internal station IDs across the water catalogue. Unknown neighbours are
+left unresolved, not bypassed; cross-basin transfers are not drainage links.
+Discovery refreshes retain these fields. Loading A does not change them.
+The water station table shows **LamaH ID** and **LamaH Order**, defaults to ascending
+hierarchy (headwaters first, unmatched last), and refreshes after a successful B load.
+Ties use watercourse and station name; manual column sorting remains available.
 B polygons are incremental areas between gauges in the complete LamaH network,
 not full upstream catchments; matched polygons can leave gaps.
 Source: LamaH-CE, Klingler et al. (2021), CC BY-SA 4.0; source files remain unchanged.

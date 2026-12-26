@@ -8,7 +8,7 @@ from flowmorrow.formatting import measurement_label, station_status
 
 
 def station_table_layout(weather=False, table_id=None):
-    """Keep water and weather catalogue columns and styling identical."""
+    """Shared catalogue styling, with additional LamaH metadata for water."""
     columns = [
         ("Station", "name"), ("GeoSphere ID" if weather else "HZB ID", "station_id"),
         ("History / elevation" if weather else "Watercourse", "watercourse"),
@@ -18,6 +18,8 @@ def station_table_layout(weather=False, table_id=None):
         ("Measurement completeness", "measurement_completeness"),
         ("Last successful import (UTC)", "last_success"),
     ]
+    if not weather:
+        columns[2:2] = [("LamaH ID", "lamah_id"), ("LamaH Order", "lamah_order")]
     measurement_help = {
         "measurements": "Hourly measurement types stored locally. LamaH import is not yet available.",
         "downloaded_measurements": "First and last stored non-missing hourly timestamps per series. "
@@ -28,7 +30,9 @@ def station_table_layout(weather=False, table_id=None):
     }
     return dash_table.DataTable(
         id=table_id or f"catchment-area-{'weather' if weather else 'water'}-stations-table",
-        columns=[{"name": name, "id": key} for name, key in columns],
+        columns=[{"name": name, "id": key,
+                  "type": "numeric" if key in ("lamah_id", "lamah_order") else "text"}
+                 for name, key in columns],
         data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
         tooltip_header={
             "station_id": "Station identifier used by GeoSphere Austria." if weather else
@@ -41,6 +45,9 @@ def station_table_layout(weather=False, table_id=None):
                                "Not whether historical measurements are available.",
             "catalogue": "Whether the station has an available provider catalogue entry.",
             **measurement_help,
+            "lamah_id": "LamaH-CE gauge ID, linked when loading LamaH B basins.",
+            "lamah_order": "Published LamaH hierarchy: low at headwaters, increasing downstream. "
+                           "Default row order; unmatched stations appear last.",
         },
         tooltip_delay=200, tooltip_duration=None, sort_action="native",
         page_action="none", cell_selectable=False,
@@ -84,6 +91,8 @@ def station_rows(stations, measurement_formatter=station_measurement_fields):
                                         else s["watercourse"],
         "official_status": station_status(s),
         "catalogue": "Available" if s["catalog_available"] else "Unavailable",
+        "lamah_id": s.get("lamah_id"),
+        "lamah_order": s.get("lamah_order"),
         **measurement_formatter(s),
     } for s in stations]
     saved = sorted(f"{s['river_id']}:{s['id']}" for s in stations if s["selected"])

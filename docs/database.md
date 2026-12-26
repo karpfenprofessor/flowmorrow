@@ -8,7 +8,7 @@ repeat between sections so each diagram can be read on its own.
 
 ## Rivers and measurements
 
-Catalogue, river membership and one station selection per river. River configuration is defined in rivers.py, not duplicated in the database. The existing hourly_station_selections table stores Catchment Area selections for Model and Forecast. Hourly source tables remain for a future LamaH importer; Daily sources and retired measurement sync tables have been dropped.
+Catalogue, river membership and one station selection per river. River configuration is defined in rivers.py, not duplicated in the database. The existing hourly_station_selections table stores Catchment Area selections for Model and Forecast. Hourly source tables remain for a future LamaH importer; Daily sources and retired measurement sync tables have been dropped. Loading LamaH B basins stores the source gauge ID and hierarchy on stations. Direct drainage links use internal station IDs: upstream IDs are a JSON list, downstream is nullable. Unknown neighbours are not replaced with more distant gauges; the complete source topology stays in local files.
 
 ```mermaid
 erDiagram
@@ -32,6 +32,10 @@ erDiagram
         BOOLEAN catalog_available
         VARCHAR kind
         VARCHAR provider
+        INTEGER lamah_id
+        INTEGER lamah_order
+        VARCHAR lamah_upstream_station_ids
+        VARCHAR lamah_downstream_station_id
     }
     hourly_series {
         VARCHAR id PK
@@ -54,6 +58,7 @@ erDiagram
     stations ||--o{ river_stations : "station_id"
     stations ||--o{ hourly_station_selections : "station_id"
     stations ||--o{ hourly_series : "station_id"
+    stations ||--o{ stations : "lamah_downstream_station_id (optional)"
     hourly_series ||--o{ hourly_observations : "series_id"
 ```
 

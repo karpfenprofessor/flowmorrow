@@ -41,6 +41,10 @@ class CatchmentMapBrowserTests(unittest.TestCase):
             attributes.mkdir(parents=True)
             (attributes / "Gauge_attributes.csv").write_text(
                 "ID;govnr;country\n10;1;AUT\n", encoding="utf-8")
+            topology = source / "topology"
+            topology.mkdir()
+            (topology / "Gauge_hierarchy.csv").write_text(
+                "ID;HIERARCHY;NEXTUPID;NEXTDOWNID\n10;1;0;0\n", encoding="utf-8")
             polygons = source / "incremental" / "polygons"
             polygons.mkdir(parents=True)
             with shapefile.Writer(str(polygons / "Basins_B")) as writer:
@@ -150,11 +154,11 @@ class CatchmentMapBrowserTests(unittest.TestCase):
                         }""", arg={"id": graph_id, "sid": sid, "color": color})
                     self.assertEqual(db.selected_station_ids("gail"), ["1", "geosphere:9"])
                     page.get_by_role("button", name="Load LamaH B Basins").click()
-                    expect(page.locator("#catchment-area-lamah-status")).to_contain_text(
-                        "Saved 1 B basin polygons for Gail.")
+                    expect(page.locator("#catchment-area-lamah-matches")).to_contain_text(
+                        "LamaH B: 1 matched")
                     expect(page.locator("#catchment-area-lamah-status")).not_to_be_visible()
                     page.locator("#catchment-area-lamah-log > summary").click()
-                    expect(page.locator("#catchment-area-lamah-status")).to_be_visible()
+                    expect(page.locator("#catchment-area-lamah-status")).to_be_empty()
                     expect(page.locator("#catchment-area-lamah-matches")).to_contain_text(
                         "eHYD 1")
                     page.locator("#catchment-area-lamah-log > summary").click()
@@ -168,11 +172,11 @@ class CatchmentMapBrowserTests(unittest.TestCase):
                         return graph.layout.map.layers[0]?.source.features?.length === 1;
                     }""", arg=graph_id)
                     page.get_by_role("button", name="Load LamaH A Basins").click()
-                    expect(page.locator("#catchment-area-lamah-a-status")).to_contain_text(
-                        "Saved 1 A basin polygons for Gail.")
+                    expect(page.locator("#catchment-area-lamah-a-matches")).to_contain_text(
+                        "LamaH A: 1 matched")
                     expect(page.locator("#catchment-area-lamah-a-status")).not_to_be_visible()
                     page.locator("#catchment-area-lamah-a-log > summary").click()
-                    expect(page.locator("#catchment-area-lamah-a-status")).to_be_visible()
+                    expect(page.locator("#catchment-area-lamah-a-status")).to_be_empty()
                     expect(page.locator("#catchment-area-lamah-a-matches")).to_contain_text(
                         "eHYD 1")
                     page.locator("#catchment-area-lamah-a-log > summary").click()

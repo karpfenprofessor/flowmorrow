@@ -8,7 +8,6 @@ from flowmorrow.app.stations import (
 )
 from flowmorrow.app.views import station_map, station_map_panel, restore_map_overlay
 from flowmorrow.storage.lamah import convert_basins, load_matches
-from flowmorrow.rivers import get_river
 
 WATER_TABLE_ID = "catchment-area-water-stations-table"
 WEATHER_TABLE_ID = "catchment-area-weather-stations-table"
@@ -85,10 +84,8 @@ def register_callbacks(app, database, map_builder=station_map):
         )
         def load_lamah(clicks, river):
             try:
-                rows = convert_basins(database, river, basin_type)
-                count = sum(row["basin_id"] is not None for row in rows)
-                return (f"Saved {count} {basin_type} basin polygons for {get_river(river).label}.",
-                        {"river": river, "clicks": clicks})
+                convert_basins(database, river, basin_type)
+                return "", {"river": river, "clicks": clicks}
             except Exception as exc:
                 return f"Could not load LamaH {basin_type} polygons: {exc}", no_update
 
@@ -127,10 +124,15 @@ def register_callbacks(app, database, map_builder=station_map):
         Input("stations-data", "data"),
         Input("river-selector", "value"),
         Input("historical-tabs", "value"),
+        Input("catchment-area-lamah-result", "data"),
     )
-    def update_table(_stations, river, _tab=None):
+    def update_table(_stations, river, _tab=None, _basins=None):
         stations = [station for station in database.catchment_stations(river)
                     if station.get("kind", "water") == "water"]
+        stations.sort(key=lambda station: (
+            station.get("lamah_order") is None, station.get("lamah_order") or 0,
+            station["watercourse"] or "", station["name"] or "", station["id"],
+        ))
         return station_rows(stations, station_measurement_fields)
 
     @app.callback(

@@ -63,6 +63,12 @@ class Database:
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS catalog_available BOOLEAN DEFAULT true")
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS kind VARCHAR DEFAULT 'water'")
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS provider VARCHAR DEFAULT 'ehyd'")
+        self.connection.execute("""
+            ALTER TABLE stations ADD COLUMN IF NOT EXISTS lamah_id INTEGER;
+            ALTER TABLE stations ADD COLUMN IF NOT EXISTS lamah_order INTEGER;
+            ALTER TABLE stations ADD COLUMN IF NOT EXISTS lamah_upstream_station_ids VARCHAR;
+            ALTER TABLE stations ADD COLUMN IF NOT EXISTS lamah_downstream_station_id VARCHAR;
+        """)
         self.connection.execute(PREPARED_SCHEMA)
         self.connection.execute("""
             CREATE TABLE IF NOT EXISTS weather_forecast_runs (

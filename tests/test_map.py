@@ -16,7 +16,7 @@ class StationMapTests(unittest.TestCase):
         }
         figure = station_map([dict(station(), status="active")], [], boundary=boundary)
         menu = figure.layout.updatemenus[0]
-        self.assertEqual(menu.active, 0)
+        self.assertEqual(menu.active, 2)
         self.assertEqual((menu.x, menu.y, menu.xanchor, menu.yanchor),
                          (0.99, 0.99, "right", "top"))
         self.assertEqual(menu.buttons[0].label, "OpenTopoMap")
@@ -51,6 +51,8 @@ class StationMapTests(unittest.TestCase):
         self.assertEqual(len(figure.data), 0)
         self.assertEqual(figure.layout.map.style, station_map_style())
         self.assertEqual(figure.layout.clickmode, "none")
+        self.assertEqual(figure.layout.height, 550)
+        self.assertEqual(figure.layout.updatemenus[0].active, 2)
 
     def test_selection_styles_and_draw_order_do_not_depend_on_sync_status(self):
         stations = [

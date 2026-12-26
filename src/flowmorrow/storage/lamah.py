@@ -59,7 +59,8 @@ def load_selected_basins(directory, river, selected, basin_type="B"):
         if generation is None:
             return None
         features = []
-        for row in load_matches(directory, river, basin_type):
+        matches = load_matches(directory, river, basin_type)
+        for row in matches:
             if row["station_id"] not in selected or row["basin_id"] is None:
                 continue
             station_id = row["station_id"]
@@ -71,7 +72,8 @@ def load_selected_basins(directory, river, selected, basin_type="B"):
                     or feature["properties"]["river"] != river):
                 raise ValueError("Mismatched LamaH geometry")
             features.append(feature)
-        return {"type": "FeatureCollection", "basin_type": basin_type, "features": features}
+        return {"type": "FeatureCollection", "basin_type": basin_type, "features": features,
+                "hierarchy_max": max((row.get("lamah_order") or 1 for row in matches), default=1)}
 
 
 def _write(path, value):
@@ -101,6 +103,37 @@ def _clean_generation(folder, generation):
         path.rmdir()
 
 
+def _read_topology(source):
+    """Read the complete natural drainage network, not cross-basin transfers."""
+    topology = {}
+    with checked_path(source, "topology", "Gauge_hierarchy.csv").open(
+            encoding="utf-8-sig") as file:
+        for row in csv.DictReader(file, delimiter=";"):
+            gauge = int(row["ID"])
+            order = int(row["HIERARCHY"])
+            upstream = [int(value) for value in row["NEXTUPID"].split(",")]
+            downstream = int(row["NEXTDOWNID"])
+            if (gauge <= 0 or order <= 0 or gauge in topology
+                    or any(value < 0 for value in upstream) or downstream < 0
+                    or (0 in upstream and upstream != [0])):
+                raise ValueError(f"Invalid LamaH topology: {gauge}")
+            topology[gauge] = {
+                "order": order, "upstream": [value for value in upstream if value],
+                "downstream": downstream or None,
+            }
+    for gauge, node in topology.items():
+        downstream = node["downstream"]
+        if downstream is not None:
+            target = topology.get(downstream)
+            if (target is None or gauge not in target["upstream"]
+                    or target["order"] <= node["order"]):
+                raise ValueError(f"Invalid LamaH downstream link: {gauge}")
+        for upstream in node["upstream"]:
+            if upstream not in topology or topology[upstream]["downstream"] != gauge:
+                raise ValueError(f"Invalid LamaH upstream link: {gauge}")
+    return topology
+
+
 def convert_basins(database, river, basin_type="B"):
     """Replace only the requested river/type snapshot after successful staging."""
     get_river(river)
@@ -113,6 +146,16 @@ def convert_basins(database, river, basin_type="B"):
             for row in csv.DictReader(file, delimiter=";"):
                 if row["country"] == "AUT":
                     by_govnr.setdefault(row["govnr"], set()).add(int(row["ID"]))
+        topology = _read_topology(source) if basin_type == "B" else None
+        # Resolve source IDs against the entire water catalogue, including other
+        # rivers, without inventing stations or skipping missing network nodes.
+        internal_ids = {}
+        if topology is not None:
+            for station in database.query("SELECT id FROM stations WHERE kind='water'"):
+                matches = by_govnr.get(station["id"], set())
+                if len(matches) == 1:
+                    internal_ids.setdefault(next(iter(matches)), []).append(station["id"])
+        internal_ids = {gauge: ids[0] for gauge, ids in internal_ids.items() if len(ids) == 1}
         stations = database.query("""
             SELECT rs.river_id, s.id, s.name
             FROM stations s JOIN river_stations rs ON rs.station_id=s.id
@@ -133,6 +176,18 @@ def convert_basins(database, river, basin_type="B"):
             })
             if basin_id is not None:
                 needed.add(basin_id)
+            if topology is not None:
+                node = topology.get(basin_id)
+                if basin_id is not None and node is None:
+                    raise ValueError(f"Missing LamaH topology for gauge: {basin_id}")
+                rows[-1].update({
+                    "lamah_order": node["order"] if node else None,
+                    "upstream_station_ids": [
+                        internal_ids[value] for value in node["upstream"]
+                        if value in internal_ids
+                    ] if node else None,
+                    "downstream_station_id": internal_ids.get(node["downstream"]) if node else None,
+                })
         polygon_folder = checked_path(source, source_folder, "polygons")
         projection = checked_path(polygon_folder, f"Basins_{basin_type}.prj")
         transformer = Transformer.from_crs(
@@ -170,6 +225,7 @@ def convert_basins(database, river, basin_type="B"):
                         "river": river, "station_id": row["station_id"],
                         "name": row["name"], "basin_id": row["basin_id"],
                         "basin_type": basin_type,
+                        "lamah_order": row.get("lamah_order"),
                         "dataset": f"LamaH-CE {basin_type} "
                                    + ("full upstream basins" if basin_type == "A"
                                       else "incremental basins"),
@@ -179,7 +235,29 @@ def convert_basins(database, river, basin_type="B"):
                     "geometry": geometries[row["basin_id"]],
                 })
             _write(stage / "matches.json", rows)
-            _publish(folder, generation)
+            # A failed pointer replacement rolls back the station mapping too.
+            try:
+                with database.transaction() as con:
+                    if topology is not None:
+                        for row in rows:
+                            con.execute("""
+                                UPDATE stations SET lamah_id=?, lamah_order=?,
+                                    lamah_upstream_station_ids=?, lamah_downstream_station_id=?
+                                WHERE id=?
+                            """, [row["basin_id"], row["lamah_order"],
+                                  json.dumps(row["upstream_station_ids"])
+                                  if row["upstream_station_ids"] is not None else None,
+                                  row["downstream_station_id"], row["station_id"]])
+                    _publish(folder, generation)
+            except Exception:
+                # If database commit fails after publication, restore the previous
+                # pointer while readers are still excluded by the snapshot lock.
+                if _generation(folder) == generation:
+                    if previous is None:
+                        checked_path(folder, "current.json").unlink()
+                    else:
+                        _publish(folder, previous)
+                raise
             if previous is not None:
                 _clean_generation(folder, previous)
         finally:

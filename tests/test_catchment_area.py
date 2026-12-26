@@ -68,3 +68,21 @@ class CatchmentAreaTests(unittest.TestCase):
         row = self.rows()[0]
         self.assertIn("3 expected", row["measurement_completeness"])
         self.assertIn("1 missing", row["measurement_completeness"])
+
+    def test_water_table_shows_lamah_fields_and_defaults_to_hierarchy_order(self):
+        self.db.execute("UPDATE stations SET lamah_id=10, lamah_order=2 WHERE id='1'")
+        self.db.execute("UPDATE stations SET lamah_id=20, lamah_order=1 WHERE id='2'")
+        self.db.apply_selection(["1"])
+        table = callback(self.app, "catchment-area-water-stations-table.data")
+        rows, selected, indices = table([], "gail", None, {"river": "gail", "clicks": 1})
+        self.assertEqual([row["station_id"] for row in rows], ["2", "1"])
+        self.assertEqual([(row["lamah_id"], row["lamah_order"]) for row in rows],
+                         [(20, 1), (10, 2)])
+        self.assertEqual(selected, ["gail:1"])
+        self.assertEqual(indices, [1])
+        self.db.execute("UPDATE stations SET lamah_order=NULL WHERE id='2'")
+        self.assertEqual([row["station_id"] for row in table([], "gail")[0]], ["1", "2"])
+        water = find(self.app.layout, "catchment-area-water-stations-table")
+        weather = find(self.app.layout, "catchment-area-weather-stations-table")
+        self.assertIn("lamah_order", [column["id"] for column in water.columns])
+        self.assertNotIn("lamah_order", [column["id"] for column in weather.columns])

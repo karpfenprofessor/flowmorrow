@@ -28,6 +28,8 @@ COLORS = {
 UNSELECTED_COLORS = {"water": "#dc2626", "weather": "#dc2626"}
 SELECTED_MARKER_SIZE = 14
 UNSELECTED_MARKER_SIZE = 10
+LAMAH_B_PURPLES = ("#3B0F70", "#6A2CB0", "#9A58D0", "#C59AF0", "#EAD9FF")
+LAMAH_A_PURPLE = "#54278F"
 
 
 def station_map_panel(graph_id="station-map", map_builder=None, class_name="panel",
@@ -40,6 +42,9 @@ def station_map_panel(graph_id="station-map", map_builder=None, class_name="pane
                "Unselected water and weather stations are smaller red circles. "
                "Colours do not indicate station health or data availability. "
                 + selection_help, className="muted"),
+        html.P("LamaH B: darkest purple at order 1 → pale lavender downstream "
+               "(published hierarchy). LamaH A: uniform dark purple.",
+               className="muted"),
         html.Ul([
             html.Li([
                 html.Span(className="station-map-symbol",
@@ -136,7 +141,7 @@ def station_map(stations, selected, river="gail", include_measurements=True, bou
     fig.update_layout(
         map={"style": station_map_style(), "center": {"lon": config.lon, "lat": config.lat},
              "zoom": config.zoom},
-        margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=420,
+        margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=550,
         uirevision=f"{river}-map", showlegend=False, clickmode="none",
     )
     layers = []
@@ -149,17 +154,34 @@ def station_map(stations, selected, river="gail", include_measurements=True, bou
             if layer_type == "line":
                 layer["line"] = {"width": 2}
             layers.append(layer)
-    def polygon_layers(source, fill, line):
+    def polygon_layers(source, basin_type):
         if source is None:
             return []
-        return [
-            {"sourcetype": "geojson", "source": source, "type": "fill",
-             "color": fill, "opacity": 0.22, "below": "traces"},
+        is_b = basin_type == "B"
+        palette = LAMAH_B_PURPLES if is_b else (LAMAH_A_PURPLE,)
+        maximum = source.get("hierarchy_max", 1)
+        groups = defaultdict(list)
+        for feature in source["features"]:
+            order = feature["properties"].get("lamah_order")
+            index = (round((order - 1) / max(maximum - 1, 1) * (len(palette) - 1))
+                     if is_b and order is not None else 0)
+            groups[index].append(feature)
+        # Keep an empty source so overlay choice survives deselecting all stations.
+        if not groups:
+            groups[0] = []
+        fills = [
+            {"sourcetype": "geojson",
+             "source": {**source, "features": features}, "type": "fill",
+             "color": palette[index], "opacity": 0.60 if is_b else 0.32, "below": "traces"}
+            for index, features in sorted(groups.items())
+        ]
+        return fills + [
             {"sourcetype": "geojson", "source": source, "type": "line",
-             "color": line, "opacity": 0.9, "line": {"width": 2}, "below": "traces"},
+             "color": palette[0], "opacity": 1.0 if is_b else 0.9,
+             "line": {"width": 1.5 if is_b else 2}, "below": "traces"},
         ]
     fig.update_layout(updatemenus=[{
-        "type": "dropdown", "direction": "down", "active": 0,
+        "type": "dropdown", "direction": "down", "active": 2,
         "x": 0.99, "y": 0.99, "xanchor": "right", "yanchor": "top",
         "buttons": [
             {"label": "OpenTopoMap", "method": "relayout", "args": [{"map.layers": []}]},
@@ -168,12 +190,13 @@ def station_map(stations, selected, river="gail", include_measurements=True, bou
              "method": "relayout", "args": [{"map.layers": layers}]},
             {"label": "LamaH B Basins (selected stations)",
              "method": "relayout",
-             "args": [{"map.layers": polygon_layers(basins, "#059669", "#047857")}]},
+              "args": [{"map.layers": polygon_layers(basins, "B")}]},
             {"label": "LamaH A Basins (selected stations)",
              "method": "relayout",
-             "args": [{"map.layers": polygon_layers(basins_a, "#d97706", "#92400e")}]},
+              "args": [{"map.layers": polygon_layers(basins_a, "A")}]},
         ],
     }])
+    fig.update_layout(map_layers=fig.layout.updatemenus[0].buttons[2].args[0]["map.layers"])
     return fig
 
 
