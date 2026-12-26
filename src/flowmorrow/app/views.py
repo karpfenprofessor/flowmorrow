@@ -42,8 +42,13 @@ def station_map_panel(graph_id="station-map", map_builder=None, class_name="pane
                "Unselected water and weather stations are smaller red circles. "
                "Colours do not indicate station health or data availability. "
                 + selection_help, className="muted"),
-        html.P("LamaH B: darkest purple at order 1 → pale lavender downstream "
-               "(published hierarchy). LamaH A: uniform dark purple.",
+        html.P("Use the menu in the upper-right to switch overlays. By default, LamaH B "
+               "shows the incremental drainage areas between gauges, shaded from dark "
+               "purple at headwaters to pale lavender downstream. LamaH A shows each "
+               "gauge’s full upstream catchment in dark purple; these areas can overlap. "
+               "Both overlays show only loaded basins matched to checked water stations "
+               "in the selected river. You can also show the saved official catchment "
+               "boundary or use OpenTopoMap on its own.",
                className="muted"),
         html.Ul([
             html.Li([

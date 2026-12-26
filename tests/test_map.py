@@ -79,6 +79,24 @@ class StationMapTests(unittest.TestCase):
         self.assertEqual(after.layout.map, before.layout.map)
         self.assertEqual(after.layout.uirevision, before.layout.uirevision)
 
+    def test_map_description_explains_overlays_and_selection_requirements(self):
+        panel = station_map_panel()
+        description = panel.children[2].children
+        for text in (
+            "menu in the upper-right",
+            "By default, LamaH B",
+            "incremental drainage areas between gauges",
+            "dark purple at headwaters to pale lavender downstream",
+            "full upstream catchment",
+            "these areas can overlap",
+            "only loaded basins matched to checked water stations",
+            "in the selected river",
+            "saved official catchment boundary",
+            "OpenTopoMap on its own",
+        ):
+            with self.subTest(text=text):
+                self.assertIn(text, description)
+
     def test_map_legend_explains_the_selection_states(self):
         panel = station_map_panel()
         self.assertEqual(panel.children[0].children, "Catchment Area Map")

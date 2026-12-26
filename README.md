@@ -48,9 +48,10 @@ It preserves matching selections, manual memberships and stored data. Unavailabl
 stations are hidden rather than purged. If one provider fails, its previous
 catalogue and selections remain; retry using Reload.
 
-The map uses a translucent pink catchment fill with a purple outline. Unselected
-stations are red, selected weather stations purple, and selected water stations
-blue. Tooltips show the station name, ID and status.
+The **API Catchment Area** overlay uses a translucent pink catchment fill with a
+purple outline; the default overlay is **LamaH B Basins (selected stations)**.
+Unselected stations are red, selected weather stations purple, and selected water
+stations blue. Tooltips show the station name, ID and status.
 
 Discovery saves the official NGP 2021 catchment boundary as WGS84 GeoJSON in
 `data/catchments/<river>/ngp-2021/<basin-id>.geojson`
