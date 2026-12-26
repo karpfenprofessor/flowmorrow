@@ -177,10 +177,15 @@ def register_callbacks(app, database, map_builder=station_map):
         expected = {f"{river}:{station['id']}" for station in stations}
         if {row["id"] for row in (table_rows or [])} != expected:
             return no_update
+        station_ids = {station["id"] for station in stations}
         ids = selected_station_ids(selected, river)
-        if ids is None or not set(ids) <= {station["id"] for station in stations}:
+        if ids is None or not set(ids) <= station_ids:
             return no_update
-        saved = set(database.selected_station_ids(river)) & {station["id"] for station in stations}
+        saved = set(database.selected_station_ids(river)) & station_ids
+        locked = {station["id"] for station in stations
+                  if kind == "water" and station.get("lamah_id") is None}
+        if (set(ids) & locked) != (saved & locked):
+            return no_update
         if set(ids) == saved:
             return no_update
         try:

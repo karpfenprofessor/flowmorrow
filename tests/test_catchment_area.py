@@ -42,6 +42,7 @@ class CatchmentAreaTests(unittest.TestCase):
         self.assertEqual(self.rows()[0]["downloaded_measurements"], "None imported")
 
     def test_one_selection_is_shared_with_forecasts_and_preparation(self):
+        self.db.execute("UPDATE stations SET lamah_id=10 WHERE id='1'")
         save = callback(self.app, "catchment-area-water-selection-status.children")
         self.assertEqual(save(["gail:1"], "gail", self.rows()), "")
         save_weather = callback(self.app, "catchment-area-weather-selection-status.children")
@@ -59,6 +60,22 @@ class CatchmentAreaTests(unittest.TestCase):
         self.assertIs(save(["gail:unknown"], "gail", self.rows()), no_update)
         self.assertIs(save([], "gail", self.rows()), no_update)
         self.assertEqual(self.db.selected_station_ids(), [])
+
+    def test_water_stations_without_lamah_id_have_locked_selection(self):
+        self.db.execute("UPDATE stations SET lamah_id=20 WHERE id='2'")
+        save = callback(self.app, "catchment-area-water-selection-status.children")
+        rows = self.rows()
+        self.assertIs(save(["gail:1"], "gail", rows), no_update)
+        self.assertEqual(self.db.selected_station_ids(), [])
+        self.db.apply_selection(["1"])
+        self.assertIs(save([], "gail", rows), no_update)
+        self.assertEqual(self.db.selected_station_ids(), ["1"])
+        self.assertEqual(save(["gail:1", "gail:2"], "gail", rows), "")
+        self.assertEqual(self.db.selected_station_ids(), ["1", "2"])
+        self.assertIs(save(["gail:2"], "gail", rows), no_update)
+        self.assertEqual(self.db.selected_station_ids(), ["1", "2"])
+        selected = callback(self.app, "catchment-area-water-stations-table.data")([], "gail")[1]
+        self.assertEqual(selected, ["gail:1", "gail:2"])
 
     def test_coverage_uses_stored_hourly_values_without_api(self):
         self.db.execute("INSERT INTO hourly_series (id, station_id, parameter, unit) "

@@ -360,6 +360,12 @@ summary { cursor: pointer; margin: 20px 0 12px; }
     outline: 3px solid #80c4cb;
     outline-offset: 4px;
 }
+#catchment-area-water-stations-table tr.station-row--unmatched > td {
+    background-color: #fee2e2 !important;
+}
+#catchment-area-water-stations-table tr.station-row--unmatched .dash-select-cell input:disabled {
+    cursor: not-allowed;
+}
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .action-help { margin-bottom: 16px; color: #647687; font-size: 13px; line-height: 1.6; }
 .action-help p { margin: 0 0 8px; }

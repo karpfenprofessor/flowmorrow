@@ -109,7 +109,9 @@ left unresolved, not bypassed; cross-basin transfers are not drainage links.
 Discovery refreshes retain these fields. Loading A does not change them.
 The water station table shows **LamaH ID** and **Next Downstream Station**,
 defaults to ascending LamaH ID (unmatched last), and refreshes
-after a successful B load. The downstream cell shows the immediate next station's
+after a successful B load. Stations without a LamaH ID are shaded light red
+and their selection checkbox is disabled; any existing saved selection is kept.
+The downstream cell shows the immediate next station's
 name and its LamaH basin ID when available, or `—` when unresolved.
 Unmatched ties use watercourse and station name; manual column sorting remains available.
 B polygons are incremental areas between gauges in the complete LamaH network,

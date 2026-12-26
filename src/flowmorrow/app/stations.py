@@ -48,7 +48,8 @@ def station_table_layout(weather=False, table_id=None):
             "catalogue": "Whether the station has an available provider catalogue entry.",
             **measurement_help,
             "lamah_id": "LamaH-CE gauge ID, linked when loading B basins or importing "
-                        "measurements. Default row order is ascending ID, with unmatched "
+                        "measurements. Stations without an ID cannot be selected and are "
+                        "shaded light red. Default row order is ascending ID, with unmatched "
                         "stations last.",
             "lamah_downstream": "Immediate downstream water station in the LamaH B basin "
                                 "network, with its LamaH ID when matched. Unmatched links "

@@ -138,21 +138,6 @@ class CatchmentMapBrowserTests(unittest.TestCase):
                             && graph._fullLayout.map._subplot.map.getStyle().layers.some(
                                 layer => layer.type === 'fill');
                     }""", arg=graph_id)
-                    for kind, table, station_name, sid, color in (
-                        ("water", water_table, "Station 1", "1", "#0072B2"),
-                        ("weather", weather_table, "Weather 9", "geosphere:9", "#9333EA"),
-                    ):
-                        page.locator(f"#catchment-area-{kind}-stations-panel summary").click()
-                        checkbox = table.locator("tr").filter(
-                            has_text=station_name).get_by_role("checkbox")
-                        expect(checkbox).not_to_be_checked()
-                        checkbox.check()
-                        page.wait_for_function("""({id, sid, color}) => {
-                            const graph = document.querySelector('#' + id + ' .js-plotly-plot');
-                            return graph.data.some(t => t.customdata.includes(sid)
-                                && t.marker.color === color) && graph.layout.map.layers.length === 2;
-                        }""", arg={"id": graph_id, "sid": sid, "color": color})
-                    self.assertEqual(db.selected_station_ids("gail"), ["1", "geosphere:9"])
                     page.get_by_role("button", name="Load LamaH B Basins").click()
                     expect(page.locator("#catchment-area-lamah-matches")).to_contain_text(
                         "LamaH B: 1 matched")
@@ -164,6 +149,22 @@ class CatchmentMapBrowserTests(unittest.TestCase):
                     page.locator("#catchment-area-lamah-log > summary").click()
                     expect(page.locator("#catchment-area-lamah-status")).not_to_be_visible()
                     self.assertFalse((Path(directory) / "catchments" / "isel" / "lamah-b").exists())
+                    for kind, table, station_name, sid, color in (
+                        ("water", water_table, "Station 1", "1", "#0072B2"),
+                        ("weather", weather_table, "Weather 9", "geosphere:9", "#9333EA"),
+                    ):
+                        page.locator(f"#catchment-area-{kind}-stations-panel summary").click()
+                        checkbox = table.locator("tr").filter(
+                            has_text=station_name).get_by_role("checkbox")
+                        expect(checkbox).not_to_be_checked()
+                        expect(checkbox).to_be_enabled()
+                        checkbox.check()
+                        page.wait_for_function("""({id, sid, color}) => {
+                            const graph = document.querySelector('#' + id + ' .js-plotly-plot');
+                            return graph.data.some(t => t.customdata.includes(sid)
+                                && t.marker.color === color) && graph.layout.map.layers.length === 2;
+                        }""", arg={"id": graph_id, "sid": sid, "color": color})
+                    self.assertEqual(db.selected_station_ids("gail"), ["1", "geosphere:9"])
                     graph.locator(".updatemenu-header").click()
                     graph.locator(".updatemenu-dropdown-button").filter(
                         has_text="LamaH B Basins (selected stations)").click()
