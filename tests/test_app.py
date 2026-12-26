@@ -21,10 +21,10 @@ class AppLayoutTests(unittest.TestCase):
         self.manager = DiscoveryManager(self.db)
         self.app = create_app(self.db, self.manager)
 
-    def test_only_catchment_remains_in_historical_navigation(self):
+    def test_historical_navigation_has_catchment_and_chart_viewer(self):
         tabs = find(self.app.layout, "historical-tabs")
         self.assertEqual([(t.label, t.value) for t in tabs.children],
-                         [("Catchment Area", "catchment-area")])
+                         [("Catchment Area", "catchment-area"), ("Chart Viewer", "chart-viewer")])
         for retired in ("sync-button", "sync-stations-table", "hourly-water-stations-table",
                         "hourly-import-result", "hourly-weather-result", "discharge-chart"):
             self.assertIsNone(find(self.app.layout, retired))

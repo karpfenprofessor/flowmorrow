@@ -118,6 +118,19 @@ B polygons are incremental areas between gauges in the complete LamaH network,
 not full upstream catchments; matched polygons can leave gaps.
 Source: LamaH-CE, Klingler et al. (2021), CC BY-SA 4.0; source files remain unchanged.
 
+### Chart Viewer
+
+Under **Historical Measurements → Chart Viewer**, view the active river's checked
+water stations from the Catchment Area table. One figure shows hourly gauge
+discharge (m³/s) above the corresponding incremental LamaH B basin precipitation
+(mm per hourly interval), with a shared UTC time axis and linked zoom. Matching
+colors identify each gauge/basin; clicking a legend entry toggles both traces.
+The date picker includes both endpoint dates in UTC and initially shows the last
+30 available days. Missing values and absent hours remain gaps, without filling
+or aggregation. Missing series are reported above the chart. Only imported data
+is used; no map, polygon loading, weather-station selection or network request is
+needed. Other imported weather variables are not displayed.
+
 ### Import LamaH B measurements
 
 The **LamaH B Measurements** card sits on the left above the map, below the two

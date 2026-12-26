@@ -12,6 +12,15 @@ body {
     margin: 0;
 }
 
+.chart-viewer {
+    padding: 20px;
+    min-width: 0;
+}
+
+.chart-viewer .panel {
+    min-width: 0;
+}
+
 .app-shell {
     min-height: 100vh;
 }

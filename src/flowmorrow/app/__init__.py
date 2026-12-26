@@ -5,7 +5,7 @@ from uuid import uuid4
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from flowmorrow import __version__
-from flowmorrow.app import catchment_area, weather, lamah_import
+from flowmorrow.app import catchment_area, chart_viewer, weather, lamah_import
 from flowmorrow.lamah_import import LamaHImportManager
 from flowmorrow.app.views import station_map
 from flowmorrow.storage.database import Database
@@ -70,6 +70,9 @@ def create_app(database=None, discovery_manager=None) -> Dash:
                          parent_className="model-subtabs", children=[
                     dcc.Tab(label="Catchment Area", value="catchment-area",
                             children=[catchment_area.layout()],
+                            className="model-subtab", selected_className="model-subtab--selected"),
+                    dcc.Tab(label="Chart Viewer", value="chart-viewer",
+                            children=[chart_viewer.layout()],
                             className="model-subtab", selected_className="model-subtab--selected"),
                 ]),
             ]),
@@ -179,6 +182,7 @@ def create_app(database=None, discovery_manager=None) -> Dash:
         )
 
     catchment_area.register_callbacks(app, database, cached_station_map)
+    chart_viewer.register_callbacks(app, database)
     weather.register_callbacks(app, database)
     lamah_import.register_callbacks(app, app.flowmorrow_lamah_import)
     return app
