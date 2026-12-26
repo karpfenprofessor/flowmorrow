@@ -70,19 +70,30 @@ class CatchmentAreaTests(unittest.TestCase):
         self.assertIn("1 missing", row["measurement_completeness"])
 
     def test_water_table_shows_lamah_fields_and_defaults_to_hierarchy_order(self):
-        self.db.execute("UPDATE stations SET lamah_id=10, lamah_order=2 WHERE id='1'")
+        self.db.execute("UPDATE stations SET lamah_id=10, lamah_order=2, "
+                        "lamah_downstream_station_id='2' WHERE id='1'")
         self.db.execute("UPDATE stations SET lamah_id=20, lamah_order=1 WHERE id='2'")
         self.db.apply_selection(["1"])
         table = callback(self.app, "catchment-area-water-stations-table.data")
         rows, selected, indices = table([], "gail", None, {"river": "gail", "clicks": 1})
         self.assertEqual([row["station_id"] for row in rows], ["2", "1"])
-        self.assertEqual([(row["lamah_id"], row["lamah_order"]) for row in rows],
-                         [(20, 1), (10, 2)])
+        self.assertEqual([(row["lamah_id"], row["lamah_downstream"]) for row in rows],
+                         [(20, "—"), (10, "Station 2 · LamaH ID 20")])
         self.assertEqual(selected, ["gail:1"])
         self.assertEqual(indices, [1])
+        # Downstream stations resolve across rivers even without their own LamaH ID.
+        self.db.execute("UPDATE stations SET lamah_downstream_station_id='3' WHERE id='1'")
+        rows = table([], "gail")[0]
+        self.assertEqual(next(r["lamah_downstream"] for r in rows
+                              if r["station_id"] == "1"), "Station 3")
+        self.db.execute("UPDATE stations SET lamah_id=30 WHERE id='3'")
+        rows = table([], "gail")[0]
+        self.assertEqual(next(r["lamah_downstream"] for r in rows
+                              if r["station_id"] == "1"), "Station 3 · LamaH ID 30")
         self.db.execute("UPDATE stations SET lamah_order=NULL WHERE id='2'")
         self.assertEqual([row["station_id"] for row in table([], "gail")[0]], ["1", "2"])
         water = find(self.app.layout, "catchment-area-water-stations-table")
         weather = find(self.app.layout, "catchment-area-weather-stations-table")
-        self.assertIn("lamah_order", [column["id"] for column in water.columns])
-        self.assertNotIn("lamah_order", [column["id"] for column in weather.columns])
+        self.assertIn("lamah_downstream", [column["id"] for column in water.columns])
+        self.assertNotIn("lamah_order", [column["id"] for column in water.columns])
+        self.assertNotIn("lamah_downstream", [column["id"] for column in weather.columns])

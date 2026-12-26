@@ -107,8 +107,10 @@ LamaH gauge ID and hierarchy level in `stations`, and resolves direct upstream/d
 links to internal station IDs across the water catalogue. Unknown neighbours are
 left unresolved, not bypassed; cross-basin transfers are not drainage links.
 Discovery refreshes retain these fields. Loading A does not change them.
-The water station table shows **LamaH ID** and **LamaH Order**, defaults to ascending
-hierarchy (headwaters first, unmatched last), and refreshes after a successful B load.
+The water station table shows **LamaH ID** and **Next Downstream Station**,
+defaults to ascending hierarchy (headwaters first, unmatched last), and refreshes
+after a successful B load. The downstream cell shows the immediate next station's
+name and its LamaH basin ID when available, or `—` when unresolved.
 Ties use watercourse and station name; manual column sorting remains available.
 B polygons are incremental areas between gauges in the complete LamaH network,
 not full upstream catchments; matched polygons can leave gaps.

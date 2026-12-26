@@ -237,6 +237,10 @@ class LamaHBasinsTests(unittest.TestCase):
         self.assertEqual((row["lamah_id"], row["lamah_order"]), (10, 1))
         self.assertEqual(row["lamah_downstream_station_id"], "3")
         self.assertEqual(json.loads(row["lamah_upstream_station_ids"]), [])
+        downstream = next(row for row in self.db.catchment_stations("gail")
+                          if row["id"] == "1")
+        self.assertEqual(downstream["lamah_downstream_name"], "Station 3")
+        self.assertIsNone(downstream["lamah_downstream_lamah_id"])
         self.db.save_stations([station("1"), station("2")])
         self.assertEqual(self.db.query("SELECT lamah_id FROM stations WHERE id='1'")[0]["lamah_id"], 10)
         # A load must not clear existing B topology.

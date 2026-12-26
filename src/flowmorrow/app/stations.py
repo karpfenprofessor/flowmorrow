@@ -19,7 +19,8 @@ def station_table_layout(weather=False, table_id=None):
         ("Last successful import (UTC)", "last_success"),
     ]
     if not weather:
-        columns[2:2] = [("LamaH ID", "lamah_id"), ("LamaH Order", "lamah_order")]
+        columns[2:2] = [("LamaH ID", "lamah_id"),
+                        ("Next Downstream Station", "lamah_downstream")]
     measurement_help = {
         "measurements": "Hourly inputs stored locally, including LamaH discharge and B basin reanalysis.",
         "downloaded_measurements": "First and last stored non-missing hourly timestamps per series. "
@@ -32,7 +33,7 @@ def station_table_layout(weather=False, table_id=None):
     return dash_table.DataTable(
         id=table_id or f"catchment-area-{'weather' if weather else 'water'}-stations-table",
         columns=[{"name": name, "id": key,
-                  "type": "numeric" if key in ("lamah_id", "lamah_order") else "text"}
+                  "type": "numeric" if key == "lamah_id" else "text"}
                  for name, key in columns],
         data=[], row_selectable="multi", selected_row_ids=[], selected_rows=[],
         tooltip_header={
@@ -47,8 +48,9 @@ def station_table_layout(weather=False, table_id=None):
             "catalogue": "Whether the station has an available provider catalogue entry.",
             **measurement_help,
             "lamah_id": "LamaH-CE gauge ID, linked when loading B basins or importing measurements.",
-            "lamah_order": "Published LamaH hierarchy: low at headwaters, increasing downstream. "
-                           "Default row order; unmatched stations appear last.",
+            "lamah_downstream": "Immediate downstream water station in the LamaH B basin "
+                                "network, with its LamaH ID when matched. Default row order "
+                                "uses the published hierarchy; unmatched links appear as —.",
         },
         tooltip_delay=200, tooltip_duration=None, sort_action="native",
         page_action="none", cell_selectable=False,
@@ -85,6 +87,14 @@ def station_measurement_fields(station):
     }
 
 
+def downstream_station_label(station):
+    name = station.get("lamah_downstream_name")
+    if name is None:
+        return "—"
+    basin_id = station.get("lamah_downstream_lamah_id")
+    return f"{name} · LamaH ID {basin_id}" if basin_id is not None else name
+
+
 def station_rows(stations, measurement_formatter=station_measurement_fields):
     rows = [{
         "id": f"{s['river_id']}:{s['id']}", "station_id": s["id"].removeprefix("geosphere:"),
@@ -93,7 +103,7 @@ def station_rows(stations, measurement_formatter=station_measurement_fields):
         "official_status": station_status(s),
         "catalogue": "Available" if s["catalog_available"] else "Unavailable",
         "lamah_id": s.get("lamah_id"),
-        "lamah_order": s.get("lamah_order"),
+        "lamah_downstream": downstream_station_label(s),
         **measurement_formatter(s),
     } for s in stations]
     saved = sorted(f"{s['river_id']}:{s['id']}" for s in stations if s["selected"])

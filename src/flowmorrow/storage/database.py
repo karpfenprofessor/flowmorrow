@@ -457,9 +457,12 @@ class Database:
         get_river(river)
         stations = self.query("""
             SELECT s.*, rs.river_id,
+                    ds.name AS lamah_downstream_name,
+                    ds.lamah_id AS lamah_downstream_lamah_id,
                     (hs.station_id IS NOT NULL) AS selected
             FROM stations s
             JOIN river_stations rs ON rs.station_id=s.id
+            LEFT JOIN stations ds ON ds.id=s.lamah_downstream_station_id
             LEFT JOIN hourly_station_selections hs
               ON hs.river_id=rs.river_id AND hs.station_id=s.id
             WHERE rs.river_id=? AND s.catalog_available
