@@ -3,6 +3,7 @@
 from dash import Input, Output, State, dcc, html, no_update
 
 from flowmorrow.app.discovery import discovery_panel
+from flowmorrow.app.lamah_import import layout as lamah_import_panel
 from flowmorrow.app.stations import (
     selected_station_ids, station_measurement_fields, station_rows, station_table_layout,
 )
@@ -45,6 +46,7 @@ def layout(map_builder=station_map):
             dcc.Store(id="catchment-area-lamah-a-result"),
             dcc.Store(id="catchment-area-lamah-result"),
         ], className="panel reload-panel"),
+        lamah_import_panel(),
         station_map_panel(
             "catchment-area-station-map", map_builder, "panel station-panel",
             selection_help="Change selections in the station tables below.",
@@ -55,7 +57,7 @@ def layout(map_builder=station_map):
                 html.P(f"Available {kind} stations in the selected catchment. "
                        "Check stations to save this river's selection for Model and Forecast. "
                        "Changing selections does not download or delete measurements. "
-                       "Measurement imports from LamaH files are planned, not yet available.",
+                       "Import local discharge and B basin weather using the LamaH B Measurements panel.",
                        className="reload-description"),
                 html.Div(id=f"catchment-area-{kind}-selection-status", role="status"),
                 station_table_layout(weather=kind == "weather", table_id=table_id),
@@ -125,8 +127,9 @@ def register_callbacks(app, database, map_builder=station_map):
         Input("river-selector", "value"),
         Input("historical-tabs", "value"),
         Input("catchment-area-lamah-result", "data"),
+        Input("lamah-import-result", "data"),
     )
-    def update_table(_stations, river, _tab=None, _basins=None):
+    def update_table(_stations, river, _tab=None, _basins=None, _import=None):
         stations = [station for station in database.catchment_stations(river)
                     if station.get("kind", "water") == "water"]
         stations.sort(key=lambda station: (

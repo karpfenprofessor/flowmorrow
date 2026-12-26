@@ -16,6 +16,7 @@ from flowmorrow.preparation import common_range, step_count
 from flowmorrow.storage.legacy_cleanup import retire_measurements
 from flowmorrow.storage.model_cleanup import retire_models
 from flowmorrow.storage.hourly_migration import PREPARED_SCHEMA, migrate_hourly_preparation
+from flowmorrow.storage.lamah_measurements import SCHEMA as LAMAH_SCHEMA
 
 
 def now():
@@ -91,6 +92,12 @@ class Database:
         migrate_hourly_preparation(self)
         retire_models(self)
         self._prune_retired_schema()
+        self.connection.execute(LAMAH_SCHEMA)
+        self.connection.execute("""
+            UPDATE lamah_import_runs SET status='interrupted', finished_at=?,
+                log=coalesce(log, '') || '\nApplication stopped before import completed; retry the import.'
+            WHERE status='running'
+        """, [now()])
 
     def _prune_retired_schema(self):
         """Remove unused catalogue fields without changing existing visibility."""
@@ -473,8 +480,30 @@ class Database:
             GROUP BY h.id, h.station_id, h.parameter, h.unit, h.last_success, h.time_basis
             ORDER BY h.parameter, h.id
         """, [river])
+        # Use the validated import inventory rather than rescanning millions of
+        # wide source rows whenever the discovery UI polls station coverage.
+        coverage.extend(self.query("""
+            SELECT 'lamah:' || f.kind || ':' || f.gauge_id AS id, g.station_id,
+                CASE WHEN f.kind='weather' THEN 'lamah_b_basin_weather'
+                     ELSE 'lamah_discharge' END AS parameter,
+                CASE WHEN f.kind='weather' THEN '15 variables' ELSE 'm³/s' END AS unit,
+                r.finished_at AS last_success, 'UTC' AS time_basis,
+                CAST(f.valid_first_at AS VARCHAR) AS first_day,
+                CAST(f.valid_last_at AS VARCHAR) AS last_day,
+                date_diff('hour', f.valid_first_at, f.valid_last_at) + 1 AS expected_values,
+                f.valid_count AS valid_values, g.gauge_id AS source_gauge_id
+            FROM lamah_import_files f JOIN lamah_import_runs r ON r.id=f.run_id
+            JOIN lamah_gauges g ON g.gauge_id=f.gauge_id
+            JOIN river_stations rs ON rs.station_id=g.station_id
+            WHERE r.status='success' AND rs.river_id=?
+            QUALIFY row_number() OVER (
+                PARTITION BY f.gauge_id, f.kind ORDER BY r.finished_at DESC, r.id DESC)=1
+        """, [river]))
         for station in stations:
             summaries = [row for row in coverage if row["station_id"] == station["id"]]
+            if station.get("lamah_id") is None:
+                station["lamah_id"] = next(
+                    (row["source_gauge_id"] for row in summaries if "source_gauge_id" in row), None)
             for row in summaries:
                 expected = row["expected_values"]
                 row["missing_values"] = expected - row["valid_values"] if expected else None
@@ -484,7 +513,7 @@ class Database:
             station["measurements"] = ", ".join(
                 f"{row['parameter']} (hourly)" for row in summaries)
             station["last_success"] = max(
-                (row["last_success"] for row in summaries), default=None)
+                (row["last_success"] for row in summaries if row["last_success"]), default=None)
         return stations
 
     def selected_station_ids(self, river="gail"):

@@ -41,13 +41,26 @@ SECTIONS = (
         "Catalogue, river membership and one station selection per river. River configuration "
         "is defined in rivers.py, not duplicated in the database. The existing "
         "hourly_station_selections table stores Catchment Area selections for Model and Forecast. "
-        "Hourly source tables remain for a future LamaH importer; Daily sources and "
+         "Legacy hourly source tables remain for snapshot compatibility; Daily sources and "
          "retired measurement sync tables have been dropped. Loading LamaH B basins stores "
          "the source gauge ID and hierarchy on stations. Direct drainage links use internal "
          "station IDs: upstream IDs are a JSON list, downstream is nullable. Unknown neighbours "
          "are not replaced with more distant gauges; the complete source topology stays in local files.",
         ("river_stations", "hourly_station_selections", "stations",
          "hourly_series", "hourly_observations"),
+    ),
+    Section(
+        "LamaH B source measurements",
+        "Local LamaH-CE discharge and wide ERA5-Land incremental B basin weather, shared "
+        "across rivers by source gauge ID. Mapping uses exact Austrian official gauge IDs. "
+        "UTC timestamps index the start of each hourly interval. Values retain source units "
+        "and discharge quality fields; -999 becomes NULL without gap filling. Import files "
+        "record SHA-256, coverage and missing-row counts (weather counts rows with any missing "
+        "variable). Successful imports atomically replace matched gauges only, not prepared "
+        "snapshots or selections. Import runs and file inventories retain provenance of "
+        "previous imports; source CSVs remain unchanged.",
+        ("stations", "lamah_import_runs", "lamah_gauges", "lamah_import_files",
+         "lamah_discharge_hourly", "lamah_b_weather_hourly"),
     ),
     Section(
         "Station discovery",
@@ -74,6 +87,13 @@ SECTIONS = (
 # DuckDB does not declare foreign keys, so application-maintained relationships
 # are listed explicitly. Parent columns must match the parent's primary key.
 RELATIONSHIPS = (
+    Relationship("stations", ("id",), "lamah_gauges", ("station_id",)),
+    Relationship("lamah_import_runs", ("id",), "lamah_import_files", ("run_id",)),
+    Relationship("lamah_import_runs", ("id",), "lamah_discharge_hourly", ("import_run_id",)),
+    Relationship("lamah_import_runs", ("id",), "lamah_b_weather_hourly", ("import_run_id",)),
+    Relationship("lamah_gauges", ("gauge_id",), "lamah_import_files", ("gauge_id",)),
+    Relationship("lamah_gauges", ("gauge_id",), "lamah_discharge_hourly", ("gauge_id",)),
+    Relationship("lamah_gauges", ("gauge_id",), "lamah_b_weather_hourly", ("gauge_id",)),
     Relationship("stations", ("id",), "river_stations", ("station_id",)),
     Relationship("stations", ("id",), "hourly_station_selections", ("station_id",)),
     Relationship("stations", ("id",), "hourly_series", ("station_id",)),

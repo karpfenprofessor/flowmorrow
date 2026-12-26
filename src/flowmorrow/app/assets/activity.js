@@ -9,7 +9,8 @@
         const indicator = document.getElementById("global-activity");
         if (!indicator) return;
         const active = pending > 0 || indicator.dataset.busy === "true"
-            || indicator.dataset.preparing === "true" || indicator.dataset.training === "true";
+            || indicator.dataset.preparing === "true" || indicator.dataset.training === "true"
+            || indicator.dataset.importing === "true";
         clearTimeout(timer);
         if (active === (indicator.dataset.active === "true")) return;
         // Debounce both edges: fast calls never flash, chained calls stay lit.
@@ -28,7 +29,7 @@
             const changed = body.changedPropIds || [];
             return !(changed.length === 1
                 && ["discovery-poll.n_intervals", "preparation-poll.n_intervals",
-                    "training-poll.n_intervals"].includes(changed[0]));
+                    "training-poll.n_intervals", "lamah-import-poll.n_intervals"].includes(changed[0]));
         } catch {
             return true;
         }
@@ -52,7 +53,7 @@
     const start = () => {
         new MutationObserver(update).observe(document.body, {
             childList: true, subtree: true, attributes: true,
-            attributeFilter: ["data-busy", "data-preparing", "data-training"],
+            attributeFilter: ["data-busy", "data-preparing", "data-training", "data-importing"],
         });
         update();
     };

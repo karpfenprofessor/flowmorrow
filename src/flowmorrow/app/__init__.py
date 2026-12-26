@@ -5,7 +5,8 @@ from uuid import uuid4
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from flowmorrow import __version__
-from flowmorrow.app import catchment_area, weather
+from flowmorrow.app import catchment_area, weather, lamah_import
+from flowmorrow.lamah_import import LamaHImportManager
 from flowmorrow.app.views import station_map
 from flowmorrow.storage.database import Database
 from flowmorrow.storage.catchments import load_boundary
@@ -41,6 +42,7 @@ def create_app(database=None, discovery_manager=None) -> Dash:
     app = Dash(__name__, title="flowmorrow", update_title=None)
     app.flowmorrow_database = database
     app.flowmorrow_discovery = manager
+    app.flowmorrow_lamah_import = LamaHImportManager(database)
     app.layout = html.Div([
         html.Header([
             html.H1([
@@ -55,7 +57,7 @@ def create_app(database=None, discovery_manager=None) -> Dash:
             ], id="global-activity", className="global-activity", role="status",
                 title="Idle", **{"aria-live": "polite", "data-active": "false",
                                "data-busy": "false", "data-preparing": "false",
-                               "data-training": "false"}),
+                                "data-training": "false", "data-importing": "false"}),
             html.Div([
                 dcc.Dropdown(id="river-selector", options=[
                     {"label": r.label, "value": r.id} for r in RIVERS.values()],
@@ -178,4 +180,5 @@ def create_app(database=None, discovery_manager=None) -> Dash:
 
     catchment_area.register_callbacks(app, database, cached_station_map)
     weather.register_callbacks(app, database)
+    lamah_import.register_callbacks(app, app.flowmorrow_lamah_import)
     return app

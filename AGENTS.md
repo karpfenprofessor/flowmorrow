@@ -2,8 +2,9 @@
 
 Flowmorrow is a local Python 3.12 app for exploring Gail and Isel station
 catalogues, saved prepared datasets and discharge models, and weather forecasts.
-Historical measurement downloads and the legacy importer are retired; a future
-LamaH importer is not implemented yet. See [README.md](README.md) for setup, user workflows,
+Historical measurement downloads and the legacy importer are retired; the local
+LamaH B importer stores discharge and basin weather separately from prepared data.
+See [README.md](README.md) for setup, user workflows,
 provider semantics and test commands.
 
 ## Where to make changes
@@ -16,6 +17,7 @@ Paths below are relative to `src/flowmorrow/`.
 | `rivers.py` | River identifiers and catchment configuration. |
 | `providers/` | Station catalogue and boundary discovery (`ehyd.py`, `geosphere.py`), plus weather forecasts. |
 | `sync.py` | Coordinate station-only background discovery and progress. |
+| `lamah_import.py`, `storage/lamah_measurements.py`, `app/lamah_import.py` | Background local LamaH B import, typed source tables, validation and action card. |
 | `storage/database.py`, `storage/legacy_cleanup.py`, `storage/hourly_migration.py`, `storage/model_cleanup.py` | DuckDB schema, migrations, scoped cleanup, queries and hourly prepared snapshots. |
 | `storage/schema_diagram.py` | Generate [docs/database.md](docs/database.md) and declare its app-level table relationships. |
 | `preparation.py` | Validate overlapping dates and manage background preparation. `app/preparation.py` is its UI. |

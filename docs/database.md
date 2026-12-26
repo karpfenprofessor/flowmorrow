@@ -8,7 +8,7 @@ repeat between sections so each diagram can be read on its own.
 
 ## Rivers and measurements
 
-Catalogue, river membership and one station selection per river. River configuration is defined in rivers.py, not duplicated in the database. The existing hourly_station_selections table stores Catchment Area selections for Model and Forecast. Hourly source tables remain for a future LamaH importer; Daily sources and retired measurement sync tables have been dropped. Loading LamaH B basins stores the source gauge ID and hierarchy on stations. Direct drainage links use internal station IDs: upstream IDs are a JSON list, downstream is nullable. Unknown neighbours are not replaced with more distant gauges; the complete source topology stays in local files.
+Catalogue, river membership and one station selection per river. River configuration is defined in rivers.py, not duplicated in the database. The existing hourly_station_selections table stores Catchment Area selections for Model and Forecast. Legacy hourly source tables remain for snapshot compatibility; Daily sources and retired measurement sync tables have been dropped. Loading LamaH B basins stores the source gauge ID and hierarchy on stations. Direct drainage links use internal station IDs: upstream IDs are a JSON list, downstream is nullable. Unknown neighbours are not replaced with more distant gauges; the complete source topology stays in local files.
 
 ```mermaid
 erDiagram
@@ -60,6 +60,95 @@ erDiagram
     stations ||--o{ hourly_series : "station_id"
     stations ||--o{ stations : "lamah_downstream_station_id (optional)"
     hourly_series ||--o{ hourly_observations : "series_id"
+```
+
+## LamaH B source measurements
+
+Local LamaH-CE discharge and wide ERA5-Land incremental B basin weather, shared across rivers by source gauge ID. Mapping uses exact Austrian official gauge IDs. UTC timestamps index the start of each hourly interval. Values retain source units and discharge quality fields; -999 becomes NULL without gap filling. Import files record SHA-256, coverage and missing-row counts (weather counts rows with any missing variable). Successful imports atomically replace matched gauges only, not prepared snapshots or selections. Import runs and file inventories retain provenance of previous imports; source CSVs remain unchanged.
+
+```mermaid
+erDiagram
+    stations {
+        VARCHAR id PK
+        VARCHAR name
+        VARCHAR watercourse
+        DOUBLE lon
+        DOUBLE lat
+        VARCHAR metadata
+        BOOLEAN catalog_available
+        VARCHAR kind
+        VARCHAR provider
+        INTEGER lamah_id
+        INTEGER lamah_order
+        VARCHAR lamah_upstream_station_ids
+        VARCHAR lamah_downstream_station_id
+    }
+    lamah_import_runs {
+        VARCHAR id PK
+        VARCHAR river_id
+        VARCHAR started_at
+        VARCHAR finished_at
+        VARCHAR status
+        VARCHAR log
+        VARCHAR dataset
+        VARCHAR time_basis
+        VARCHAR interval_definition
+    }
+    lamah_gauges {
+        INTEGER gauge_id PK
+        VARCHAR station_id
+    }
+    lamah_import_files {
+        VARCHAR run_id PK
+        INTEGER gauge_id PK
+        VARCHAR kind PK
+        VARCHAR source_path
+        VARCHAR sha256
+        BIGINT row_count
+        BIGINT missing_count
+        TIMESTAMP first_at
+        TIMESTAMP last_at
+        TIMESTAMP valid_first_at
+        TIMESTAMP valid_last_at
+        BIGINT valid_count
+    }
+    lamah_discharge_hourly {
+        INTEGER gauge_id PK
+        TIMESTAMP observed_at PK
+        DOUBLE qobs
+        VARCHAR ckhs
+        VARCHAR qceq
+        VARCHAR qcol
+        VARCHAR import_run_id
+    }
+    lamah_b_weather_hourly {
+        INTEGER gauge_id PK
+        TIMESTAMP observed_at PK
+        DOUBLE 2m_temp
+        DOUBLE 2m_dp_temp
+        DOUBLE 10m_wind_u
+        DOUBLE 10m_wind_v
+        DOUBLE fcst_alb
+        DOUBLE lai_high_veg
+        DOUBLE lai_low_veg
+        DOUBLE swe
+        DOUBLE surf_net_solar_rad
+        DOUBLE surf_net_therm_rad
+        DOUBLE surf_press
+        DOUBLE total_et
+        DOUBLE prec
+        DOUBLE volsw_123
+        DOUBLE volsw_4
+        VARCHAR import_run_id
+    }
+    stations ||--o{ lamah_gauges : "station_id"
+    lamah_import_runs ||--o{ lamah_import_files : "run_id"
+    lamah_import_runs ||--o{ lamah_discharge_hourly : "import_run_id"
+    lamah_import_runs ||--o{ lamah_b_weather_hourly : "import_run_id"
+    lamah_gauges ||--o{ lamah_import_files : "gauge_id"
+    lamah_gauges ||--o{ lamah_discharge_hourly : "gauge_id"
+    lamah_gauges ||--o{ lamah_b_weather_hourly : "gauge_id"
+    stations ||--o{ stations : "lamah_downstream_station_id (optional)"
 ```
 
 ## Station discovery

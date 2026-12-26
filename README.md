@@ -3,8 +3,8 @@
 Flowmorrow is a local Python app for exploring stations in Austria's **Gail and
 Isel catchments**, working with saved prepared datasets and discharge models,
 and loading weather forecasts. Historical measurement downloads and the legacy
-hourly file importer have been retired. A future LamaH importer will supply
-hourly measurements; it is **not implemented yet**.
+hourly file importer have been retired. A local LamaH B importer now supplies
+hourly discharge and incremental-basin weather from local files.
 
 ## Run locally
 
@@ -114,6 +114,59 @@ B polygons are incremental areas between gauges in the complete LamaH network,
 not full upstream catchments; matched polygons can leave gaps.
 Source: LamaH-CE, Klingler et al. (2021), CC BY-SA 4.0; source files remain unchanged.
 
+### Import LamaH B measurements
+
+The **LamaH B Measurements** card sits on the left above the map, below the two
+discovery/polygon cards. Click **Import LamaH B Measurements** to read local
+inputs for the river selected when clicked, including unchecked water stations.
+The collapsible **Import log** shows background progress, skipped unmatched
+stations, per-gauge row counts, missing-value rows, UTC coverage and errors.
+Opening the page or switching rivers does not start an import. The latest run's
+log is retained across app restarts.
+
+The importer resolves exact Austrian `govnr` → LamaH `ID` matches from
+`data/lamah-ce/gauges/attributes/Gauge_attributes.csv`, then reads:
+
+- `gauges/discharge/hourly/ID_<ID>.csv`: `qobs` in m³/s, preserving `ckhs`,
+  `qceq` and `qcol` exactly as supplied.
+- `incremental/weather/hourly/ID_<ID>.csv`: all 15 ERA5-Land B basin variables,
+  retaining original column names and source units: `2m_temp`, `2m_dp_temp`,
+  `10m_wind_u`, `10m_wind_v`, `fcst_alb`, `lai_high_veg`, `lai_low_veg`, `swe`,
+  `surf_net_solar_rad`, `surf_net_therm_rad`, `surf_press`, `total_et`, `prec`,
+  `volsw_123` and `volsw_4`. These are **basin reanalysis averages**, not readings
+  from GeoSphere weather stations or forecasts.
+
+Only hourly B weather and gauge discharge are imported; A weather, static basin
+attributes and modeled fluxes are not imported. No downloads or polygon loading
+are required by this action. Place the original files in the paths above;
+filenames use LamaH IDs, not official gauge numbers. Missing or ambiguous
+official-ID matches are logged and skipped. A missing or malformed file for an
+exactly matched gauge fails the entire import; no gauges are partially replaced.
+
+UTC `YYYY/MM/DD/hh/mm` fields identify the start of the interval
+`[timestamp, timestamp + 1 hour)`. Redundant source `DOY` is not used to derive
+dates: it can disagree with the UTC calendar near summer day boundaries.
+Duplicate timestamps, invalid dates, non-hourly minutes and invalid numeric
+values are rejected. `-999` is stored as NULL, absent hours remain absent, and no
+additional interpolation or gap filling is performed. LamaH discharge can
+already contain source interpolation; retaining quality fields does not undo it.
+See the local `documentation/Info_english/2_Timeseries.txt` and
+[the source paper, Appendix A2](https://doi.org/10.5194/essd-13-4529-2021)
+for interval, variable-unit and source quality definitions.
+
+DuckDB stores discharge and wide B weather in `lamah_discharge_hourly` and
+`lamah_b_weather_hourly`, keyed by LamaH gauge ID and UTC timestamp.
+`lamah_gauges` records official-station links. `lamah_import_runs` and
+`lamah_import_files` retain run outcomes, source-relative filenames, SHA-256
+checksums, row counts and coverage. CSV validation/staging uses a temporary
+database, then publication atomically replaces only matched gauges' input rows.
+Reruns do not append duplicate hours. Shared gauges have one set of source rows
+across rivers. Original CSVs, unrelated gauges, selections, forecasts and existing
+prepared snapshots are unchanged. Station tables show imported discharge and
+aggregate B weather coverage; a weather row is complete only if all 15 variables
+are present. Preparation and training remain inactive pending their separate
+adaptation to basin inputs; importing does not train a model.
+
 ## Model workflows (unfinished)
 
 **Model → Preparation**, **Training** and **Evaluation** are currently inactive
@@ -123,8 +176,8 @@ their controls, register their callbacks or start model workers.
 
 The manually curated gauge ordering has been removed. Catchment discovery,
 geographic boundary filtering, station selections and weather forecasts are
-unchanged. Only local LamaH polygon conversion is implemented; measurement
-imports and replacement model connectivity are not yet available.
+unchanged. Local LamaH polygon conversion and B measurement imports are implemented;
+model preparation and training integration with these inputs is not yet available.
 
 On the next startup, a separate one-time migration removes Flowmorrow-generated
 saved model manifests, UUID-named LightGBM artifacts and temporary manifests from
@@ -294,7 +347,8 @@ or inactive. Startup removes the retired `stations.closed`, `stations.status`,
 `stations.discovered_at`, `hourly_series.source_path` and `hourly_series.metadata`
 columns and the unused `rivers` table from existing databases. Stations excluded
 by the retired flag remain catalogue-unavailable until successful rediscovery.
-The hourly source tables remain for later adaptation to LamaH. Prepared tables
+The legacy hourly source tables remain for snapshot compatibility; LamaH imports
+use separate typed tables described above. Prepared tables
 have no frequency column and store one snapshot per river.
 
 ### One-time destructive upgrades

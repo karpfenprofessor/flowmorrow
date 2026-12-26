@@ -21,9 +21,10 @@ def station_table_layout(weather=False, table_id=None):
     if not weather:
         columns[2:2] = [("LamaH ID", "lamah_id"), ("LamaH Order", "lamah_order")]
     measurement_help = {
-        "measurements": "Hourly measurement types stored locally. LamaH import is not yet available.",
+        "measurements": "Hourly inputs stored locally, including LamaH discharge and B basin reanalysis.",
         "downloaded_measurements": "First and last stored non-missing hourly timestamps per series. "
-                                   "Gaps may exist; timestamps retain the series' time basis.",
+                                   "Gaps may exist; timestamps retain the series' time basis. LamaH B "
+                                   "weather coverage requires all 15 variables to be present in a row.",
         "measurement_completeness": "Expected hours between first and last non-missing timestamps, "
                                    "inclusive. Missing includes null values and absent hours.",
         "last_success": "When the last successful import finished (UTC), not the latest reading.",
@@ -45,7 +46,7 @@ def station_table_layout(weather=False, table_id=None):
                                "Not whether historical measurements are available.",
             "catalogue": "Whether the station has an available provider catalogue entry.",
             **measurement_help,
-            "lamah_id": "LamaH-CE gauge ID, linked when loading LamaH B basins.",
+            "lamah_id": "LamaH-CE gauge ID, linked when loading B basins or importing measurements.",
             "lamah_order": "Published LamaH hierarchy: low at headwaters, increasing downstream. "
                            "Default row order; unmatched stations appear last.",
         },
