@@ -133,7 +133,7 @@ def register_callbacks(app, database, map_builder=station_map):
         stations = [station for station in database.catchment_stations(river)
                     if station.get("kind", "water") == "water"]
         stations.sort(key=lambda station: (
-            station.get("lamah_order") is None, station.get("lamah_order") or 0,
+            station.get("lamah_id") is None, station.get("lamah_id") or 0,
             station["watercourse"] or "", station["name"] or "", station["id"],
         ))
         return station_rows(stations, station_measurement_fields)

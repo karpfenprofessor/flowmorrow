@@ -47,10 +47,12 @@ def station_table_layout(weather=False, table_id=None):
                                "Not whether historical measurements are available.",
             "catalogue": "Whether the station has an available provider catalogue entry.",
             **measurement_help,
-            "lamah_id": "LamaH-CE gauge ID, linked when loading B basins or importing measurements.",
+            "lamah_id": "LamaH-CE gauge ID, linked when loading B basins or importing "
+                        "measurements. Default row order is ascending ID, with unmatched "
+                        "stations last.",
             "lamah_downstream": "Immediate downstream water station in the LamaH B basin "
-                                "network, with its LamaH ID when matched. Default row order "
-                                "uses the published hierarchy; unmatched links appear as —.",
+                                "network, with its LamaH ID when matched. Unmatched links "
+                                "appear as —.",
         },
         tooltip_delay=200, tooltip_duration=None, sort_action="native",
         page_action="none", cell_selectable=False,
