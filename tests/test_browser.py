@@ -93,7 +93,8 @@ class NavigationBrowserTests(unittest.TestCase):
                         expect(page.locator("#catchment-area-station-map")).to_be_visible()
                         open_tab(page, page.locator("#main-tabs .tab").filter(has_text="Model"))
                         expect(page.locator("#model-tabs .tab")).to_have_count(3)
-                        for label in ("Preparation", "Training", "Evaluation"):
+                        expect(page.locator("#preparation-start")).to_be_visible()
+                        for label in ("Training", "Evaluation"):
                             open_tab(page, page.locator("#model-tabs .tab").filter(has_text=label))
                             expect(page.locator(f"#model-{label.lower()}-placeholder")).to_be_visible()
                         expect(page.locator("#training-start")).to_have_count(0)

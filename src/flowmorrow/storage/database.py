@@ -12,11 +12,13 @@ import duckdb
 import pandas as pd
 
 from flowmorrow.rivers import get_river
-from flowmorrow.preparation import common_range, step_count
 from flowmorrow.storage.legacy_cleanup import retire_measurements
 from flowmorrow.storage.model_cleanup import retire_models
-from flowmorrow.storage.hourly_migration import PREPARED_SCHEMA, migrate_hourly_preparation
+from flowmorrow.storage.hourly_migration import (
+    PREPARED_SCHEMA, migrate_hourly_preparation, prune_prepared_columns,
+)
 from flowmorrow.storage.lamah_measurements import SCHEMA as LAMAH_SCHEMA
+from flowmorrow.storage import preparation as prepared_storage
 
 
 def now():
@@ -34,16 +36,6 @@ class Database:
                 id VARCHAR PRIMARY KEY, name VARCHAR, watercourse VARCHAR,
                 lon DOUBLE, lat DOUBLE, metadata VARCHAR
             );
-            CREATE TABLE IF NOT EXISTS hourly_series (
-                id VARCHAR PRIMARY KEY, station_id VARCHAR, parameter VARCHAR,
-                unit VARCHAR,
-                last_success VARCHAR
-            );
-            CREATE TABLE IF NOT EXISTS hourly_observations (
-                series_id VARCHAR, observed_at TIMESTAMP, value DOUBLE,
-                original_value VARCHAR, ckhs VARCHAR, qceq VARCHAR, qcol VARCHAR,
-                PRIMARY KEY (series_id, observed_at)
-            );
             CREATE TABLE IF NOT EXISTS discovery_runs (
                 id VARCHAR PRIMARY KEY, started_at VARCHAR, finished_at VARCHAR,
                 status VARCHAR, message VARCHAR
@@ -54,12 +46,8 @@ class Database:
             );
         """)
         # Compatibility upgrades precede the one-time retirement cleanup.
-        self.connection.execute("ALTER TABLE hourly_series DROP COLUMN IF EXISTS archive_path")
-        self.connection.execute("""
-            ALTER TABLE hourly_series ADD COLUMN IF NOT EXISTS time_basis VARCHAR
-                DEFAULT 'unspecified wall-clock';
-            ALTER TABLE hourly_observations ADD COLUMN IF NOT EXISTS quality_flag VARCHAR;
-        """)
+        if self._has_table("hourly_series"):
+            self.connection.execute("ALTER TABLE hourly_series DROP COLUMN IF EXISTS archive_path")
         # Additive migration for databases created before user-controlled syncing.
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS catalog_available BOOLEAN DEFAULT true")
         self.connection.execute("ALTER TABLE stations ADD COLUMN IF NOT EXISTS kind VARCHAR DEFAULT 'water'")
@@ -93,6 +81,16 @@ class Database:
         retire_models(self)
         self._prune_retired_schema()
         self.connection.execute(LAMAH_SCHEMA)
+        self.connection.execute(prepared_storage.SCHEMA)
+        prune_prepared_columns(self)
+        # Snapshots contain copies, not foreign keys to the legacy source tables.
+        # Never discard unexpected source rows left after the earlier cleanup.
+        with self.transaction() as con:
+            legacy = [table for table in ("hourly_observations", "hourly_series")
+                      if self._has_table(table)]
+            if not any(con.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in legacy):
+                for table in legacy:
+                    con.execute(f"DROP TABLE {table}")
         self.connection.execute("""
             UPDATE lamah_import_runs SET status='interrupted', finished_at=?,
                 log=coalesce(log, '') || '\nApplication stopped before import completed; retry the import.'
@@ -111,8 +109,9 @@ class Database:
         with self.transaction() as con:
             for column in ("closed", "status", "discovered_at"):
                 con.execute(f"ALTER TABLE stations DROP COLUMN IF EXISTS {column}")
-            for column in ("source_path", "metadata"):
-                con.execute(f"ALTER TABLE hourly_series DROP COLUMN IF EXISTS {column}")
+            if self._has_table("hourly_series"):
+                for column in ("source_path", "metadata"):
+                    con.execute(f"ALTER TABLE hourly_series DROP COLUMN IF EXISTS {column}")
             con.execute("DROP TABLE IF EXISTS rivers")
 
     @contextmanager
@@ -125,6 +124,11 @@ class Database:
             except BaseException:
                 self.connection.execute("ROLLBACK")
                 raise
+
+    def _has_table(self, table):
+        return bool(self.connection.execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema='main' AND table_name=?",
+            [table]).fetchone())
 
     def _migrate_rivers(self):
         """Upgrade legacy station memberships; Daily selections are retired."""
@@ -212,29 +216,8 @@ class Database:
                     (SELECT station_id FROM river_stations WHERE river_id=?)
             """, [river, river])
 
-    def preparation_measurements(self, river="gail"):
-        get_river(river)
-        rows = self.query("""
-            SELECT s.id, s.station_id, s.parameter, s.unit,
-                t.name, t.kind, coalesce(s.time_basis, 'unspecified wall-clock') AS time_basis,
-                CAST(min(o.observed_at) FILTER (WHERE isfinite(o.value)) AS VARCHAR) AS first_day,
-                CAST(max(o.observed_at) FILTER (WHERE isfinite(o.value)) AS VARCHAR) AS last_day,
-                count(o.observed_at) FILTER (WHERE isfinite(o.value)) AS valid_count
-            FROM hourly_series s JOIN stations t ON t.id=s.station_id
-            JOIN hourly_station_selections hs ON hs.station_id=s.station_id
-            JOIN river_stations rs ON rs.river_id=hs.river_id AND rs.station_id=hs.station_id
-            LEFT JOIN hourly_observations o ON o.series_id=s.id
-            WHERE hs.river_id=? AND t.catalog_available
-            GROUP BY s.id, s.station_id, s.parameter, s.unit, t.name, t.kind, s.time_basis
-            ORDER BY t.name, s.station_id, s.parameter, s.id
-        """, [river])
-        for row in rows:
-            expected = (step_count(datetime.fromisoformat(row["first_day"]),
-                                   datetime.fromisoformat(row["last_day"]))
-                        if row["first_day"] else None)
-            row["missing_count"] = expected - row["valid_count"] if expected else None
-            row["missing_percentage"] = 100 * row["missing_count"] / expected if expected else None
-        return rows
+    def preparation_measurements(self, river="gail", target=None):
+        return prepared_storage.inputs(self, river, target)
 
     def prepared_chart_series(self, series_ids, start, end, river="gail"):
         """Read the snapshot over inclusive calendar dates, including all hours of the last day."""
@@ -260,7 +243,8 @@ class Database:
                 SELECT river_id, run_id, created_at,
                     CAST(first_at AS VARCHAR) AS first_day,
                     CAST(last_at AS VARCHAR) AS last_day,
-                    measurement_count, step_count, row_count, missing_count, time_basis
+                    measurement_count, step_count, row_count, missing_count, time_basis,
+                    target_station_id, source_type
                 FROM prepared_datasets WHERE river_id=?
             """, [river])
             if not rows:
@@ -268,155 +252,15 @@ class Database:
             summary = rows[0]
             summary["measurements"] = self.query("""
                 SELECT series_id, station_id, station_name, kind, parameter, unit,
-                    valid_count, missing_count
+                    valid_count, missing_count, source_gauge_id, role, source_files
                 FROM prepared_measurements WHERE river_id=?
                 ORDER BY station_name, parameter, series_id
             """, [river])
             return summary
 
-    def prepare_measurements(self, series_ids, river="gail", run_id=None, report=None):
-        """Atomically publish a river's hourly snapshot; never alter source observations."""
-        get_river(river)
-        ids = sorted(set(series_ids or []))
-        run_id = run_id or uuid4().hex
-        report = report or (lambda *args: None)
-        report("validate", "running", f"Checking {len(ids)} selected hourly measurements…")
-        with self.transaction() as con:
-            # Validate and read sources under the same lock/transaction as publication.
-            measurements = self.preparation_measurements(river)
-            start, end = common_range(measurements, ids)
-            chosen = [row for row in measurements if row["id"] in ids]
-            steps = step_count(start, end)
-            basis = chosen[0]["time_basis"]
-            report("validate", "completed",
-                   f"{len(ids)} inputs · {start} → {end} · {steps:,} hours in common · {basis}.")
-            report("trim", "running", "Trimming inputs and making missing hours explicit…")
-            placeholders = ",".join("?" for _ in ids)
-            con.execute(f"""
-                CREATE TEMP TABLE preparation_stage AS
-                SELECT s.id AS series_id, d.stamp AS observed_at,
-                    CASE WHEN isfinite(o.value) THEN o.value ELSE NULL END AS value,
-                    o.quality_flag, TRY_CAST(o.original_value AS DOUBLE) AS source_value,
-                    o.original_value, o.ckhs, o.qceq, o.qcol,
-                    NULL::VARCHAR AS fill_method, NULL::VARCHAR[] AS donor_station_ids
-                FROM hourly_series s
-                CROSS JOIN generate_series(?::TIMESTAMP, ?::TIMESTAMP, INTERVAL '1 hour') AS d(stamp)
-                LEFT JOIN hourly_observations o ON o.series_id=s.id AND o.observed_at=d.stamp
-                WHERE s.id IN ({placeholders})
-            """, [start, end, *ids])
-            report("trim", "completed", f"{steps * len(ids):,} aligned rows.")
-            report("fill", "running", "Filling hourly weather gaps…")
-            self._fill_hourly_preparation(con)
-            counts = {sid: (valid, missing) for sid, valid, missing in con.execute("""
-                SELECT series_id, count(value), count(*) - count(value)
-                FROM preparation_stage GROUP BY series_id
-            """).fetchall()}
-            missing = sum(count[1] for count in counts.values())
-            fill_counts = dict(con.execute("""
-                SELECT fill_method, count(*) FROM preparation_stage
-                WHERE fill_method IS NOT NULL GROUP BY fill_method
-            """).fetchall())
-            report("fill", "completed",
-                   f"{fill_counts.get('station_copy', 0) + fill_counts.get('station_mean', 0):,} "
-                   f"donor fills · {fill_counts.get('linear_interpolation', 0):,} temperature "
-                   f"interpolations · {fill_counts.get('zero_fallback', 0):,} precipitation zeros · "
-                   f"{missing:,} missing values kept as null.")
-            report("save", "running", "Saving the new river snapshot in one transaction…")
-            for table in ("prepared_observations", "prepared_measurements", "prepared_datasets"):
-                con.execute(f"DELETE FROM {table} WHERE river_id=?", [river])
-            con.execute("""
-                INSERT INTO prepared_datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, [river, run_id, now(), start, end, len(ids), steps,
-                  steps * len(ids), missing, basis])
-            for row in chosen:
-                valid, gaps = counts[row["id"]]
-                con.execute("""
-                    INSERT INTO prepared_measurements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, [river, row["id"], row["station_id"], row["name"], row["parameter"],
-                      row["unit"], row["kind"], row["first_day"],
-                      row["last_day"], valid, gaps, basis])
-            con.execute("""
-                INSERT INTO prepared_observations (
-                    river_id, series_id, observed_at, value, quality_flag,
-                    source_value, original_value, ckhs, qceq, qcol, fill_method, donor_station_ids)
-                SELECT ?, * FROM preparation_stage
-            """, [river])
-            con.execute("DROP TABLE preparation_stage")
-            summary = self.prepared_summary(river)
-        report("save", "completed", "Saved successfully. Original measurements are unchanged.")
-        return summary
-
-    def _fill_hourly_preparation(self, con):
-        """Fill staged weather from original donors, then temperature bounds or rain zeros."""
-        # Capture bounded temperature runs before donor fills so neither donor-filled
-        # endpoints nor a short residual of a longer outage enable interpolation.
-        con.execute("""
-            CREATE TEMP TABLE preparation_interpolation AS
-            WITH bounds AS (
-                SELECT p.series_id, p.observed_at, p.value,
-                    max(CASE WHEN p.value IS NOT NULL THEN p.observed_at END)
-                        OVER preceding AS before_at,
-                    min(CASE WHEN p.value IS NOT NULL THEN p.observed_at END)
-                        OVER following AS after_at,
-                    last_value(p.value IGNORE NULLS) OVER preceding AS before_value,
-                    first_value(p.value IGNORE NULLS) OVER following AS after_value
-                FROM preparation_stage p
-                JOIN hourly_series s ON s.id=p.series_id
-                JOIN stations t ON t.id=s.station_id
-                WHERE t.kind='weather' AND s.parameter='air_temperature'
-                WINDOW preceding AS (PARTITION BY p.series_id ORDER BY p.observed_at
-                           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW),
-                       following AS (PARTITION BY p.series_id ORDER BY p.observed_at
-                           ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-            )
-            SELECT series_id, observed_at,
-                before_value + (after_value - before_value)
-                    * date_diff('hour', before_at, observed_at)
-                    / date_diff('hour', before_at, after_at) AS value
-            FROM bounds WHERE value IS NULL
-                AND date_diff('hour', before_at, after_at) BETWEEN 2 AND 13;
-
-            CREATE TEMP TABLE preparation_donors AS
-            WITH readings AS (
-                SELECT s.station_id, s.parameter, s.unit, p.observed_at, avg(p.value) AS value
-                FROM preparation_stage p
-                JOIN hourly_series s ON s.id=p.series_id
-                JOIN stations t ON t.id=s.station_id
-                WHERE t.kind='weather' AND p.value IS NOT NULL
-                GROUP BY s.station_id, s.parameter, s.unit, p.observed_at
-            )
-            SELECT p.series_id, p.observed_at, avg(d.value) AS value,
-                list(d.station_id ORDER BY d.station_id) AS donor_station_ids
-            FROM preparation_stage p
-            JOIN hourly_series s ON s.id=p.series_id
-            JOIN stations t ON t.id=s.station_id
-            JOIN readings d ON d.observed_at=p.observed_at
-                AND d.parameter=s.parameter AND d.unit=s.unit AND d.station_id<>s.station_id
-            WHERE t.kind='weather' AND p.value IS NULL
-            GROUP BY p.series_id, p.observed_at;
-
-            UPDATE preparation_stage AS p
-            SET value=d.value,
-                fill_method=CASE WHEN len(d.donor_station_ids)=1
-                    THEN 'station_copy' ELSE 'station_mean' END,
-                donor_station_ids=d.donor_station_ids
-            FROM preparation_donors d
-            WHERE p.series_id=d.series_id AND p.observed_at=d.observed_at;
-
-            UPDATE preparation_stage AS p
-            SET value=i.value, fill_method='linear_interpolation'
-            FROM preparation_interpolation i
-            WHERE p.series_id=i.series_id AND p.observed_at=i.observed_at AND p.value IS NULL;
-
-            UPDATE preparation_stage AS p
-            SET value=0, fill_method='zero_fallback'
-            FROM hourly_series s JOIN stations t ON t.id=s.station_id
-            WHERE p.series_id=s.id AND t.kind='weather'
-                AND s.parameter='precipitation' AND p.value IS NULL;
-
-            DROP TABLE preparation_donors;
-            DROP TABLE preparation_interpolation;
-        """)
+    def prepare_measurements(self, series_ids, river="gail", run_id=None, report=None,
+                             *, target=None, start=None, end=None):
+        return prepared_storage.prepare(self, series_ids, river, target, start, end, run_id, report)
 
     def selected_stations(self, river="gail"):
         get_river(river)
@@ -468,24 +312,9 @@ class Database:
             WHERE rs.river_id=? AND s.catalog_available
             ORDER BY s.watercourse, s.name
         """, [river])
-        coverage = self.query("""
-            SELECT h.id, h.station_id, h.parameter, h.unit,
-                    h.last_success, h.time_basis,
-                   CAST(min(o.observed_at) AS VARCHAR) AS first_day,
-                   CAST(max(o.observed_at) AS VARCHAR) AS last_day,
-                   date_diff('hour', min(o.observed_at), max(o.observed_at)) + 1
-                       AS expected_values,
-                   count(o.observed_at) AS valid_values
-            FROM hourly_series h
-            JOIN river_stations rs ON rs.station_id=h.station_id
-            LEFT JOIN hourly_observations o ON o.series_id=h.id AND o.value IS NOT NULL
-            WHERE rs.river_id=?
-            GROUP BY h.id, h.station_id, h.parameter, h.unit, h.last_success, h.time_basis
-            ORDER BY h.parameter, h.id
-        """, [river])
         # Use the validated import inventory rather than rescanning millions of
         # wide source rows whenever the discovery UI polls station coverage.
-        coverage.extend(self.query("""
+        coverage = self.query("""
             SELECT 'lamah:' || f.kind || ':' || f.gauge_id AS id, g.station_id,
                 CASE WHEN f.kind='weather' THEN 'lamah_b_basin_weather'
                      ELSE 'lamah_discharge' END AS parameter,
@@ -501,7 +330,7 @@ class Database:
             WHERE r.status='success' AND rs.river_id=?
             QUALIFY row_number() OVER (
                 PARTITION BY f.gauge_id, f.kind ORDER BY r.finished_at DESC, r.id DESC)=1
-        """, [river]))
+        """, [river])
         for station in stations:
             summaries = [row for row in coverage if row["station_id"] == station["id"]]
             if station.get("lamah_id") is None:

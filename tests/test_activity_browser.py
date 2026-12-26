@@ -53,8 +53,12 @@ class ActivityBrowserTests(unittest.TestCase):
 
                         # No callback requests at all while the application is idle.
                         requests = []
-                        page.on("request", lambda request: requests.append(request.url)
+                        page.on("request", lambda request: requests.append(request.post_data_json)
                                 if "/_dash-update-component" in request.url else None)
+                        # Network idle can precede Plotly's first render and its
+                        # chained callbacks, especially on a cold browser cache.
+                        expect(page.locator(
+                            "#catchment-area-station-map .js-plotly-plot")).to_be_visible(timeout=20000)
                         page.wait_for_load_state("networkidle")
                         requests.clear()
                         page.wait_for_timeout(4500)

@@ -11,7 +11,6 @@ from flowmorrow.rivers import RIVERS, get_river
 STEPS = (
     ("validate", "Validate inputs", "Check measurements and their common time range."),
     ("trim", "Trim & align", "Build one shared calendar, making gaps explicit."),
-    ("fill", "Fill gaps", "Fill hourly weather gaps with donors, temperature interpolation and precipitation zeros."),
     ("save", "Save preparation", "Replace this river’s hourly dataset only after success."),
 )
 
@@ -63,7 +62,7 @@ class PreparationManager:
             return deepcopy({"run": self.states.get(river), "saved": self.saved.get(river),
                              "busy": self.busy})
 
-    def start(self, selected_ids, river="gail", background=True):
+    def start(self, selected_ids, river="gail", background=True, *, target=None, start=None, end=None):
         get_river(river)
         ids = sorted(set(selected_ids or []))
         if not ids:
@@ -83,9 +82,9 @@ class PreparationManager:
             }
         try:
             if background:
-                Thread(target=self._run, args=(ids, river, run_id), daemon=True).start()
+                Thread(target=self._run, args=(ids, river, run_id, target, start, end), daemon=True).start()
             else:
-                self._run(ids, river, run_id)
+                self._run(ids, river, run_id, target, start, end)
         except BaseException:
             if self.busy:
                 self.guard.release()
@@ -103,11 +102,11 @@ class PreparationManager:
                 "step": step_id, "status": status, "message": message,
             })
 
-    def _run(self, ids, river, run_id):
+    def _run(self, ids, river, run_id, target, start, end):
         key = river
         try:
             summary = self.database.prepare_measurements(
-                ids, river, run_id,
+                ids, river, run_id, target=target, start=start, end=end,
                 report=lambda *args: self._report(key, *args))
             with self.state_lock:
                 self.saved[key] = summary

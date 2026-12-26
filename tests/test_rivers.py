@@ -28,13 +28,13 @@ class DiscoveryTests(unittest.TestCase):
         for river in RIVERS:
             self.manager.discover_now(river)
             self.db.apply_selection(["1"], river)
-        self.db.execute("INSERT INTO hourly_series (id, station_id) VALUES ('q', '1')")
-        self.db.execute("INSERT INTO hourly_observations (series_id, observed_at, value) "
-                        "VALUES ('q', '2024-01-01', 3)")
+        self.db.execute("INSERT INTO lamah_gauges VALUES (10, '1')")
+        self.db.execute("INSERT INTO lamah_discharge_hourly (gauge_id, observed_at, qobs) "
+                        "VALUES (10, '2024-01-01', 3)")
         self.manager.reload_stations("gail", background=False)
         self.assertEqual(self.db.selected_station_ids("gail"), ["1"])
         self.assertEqual(self.db.selected_station_ids("isel"), ["1"])
-        self.assertEqual(self.db.query("SELECT value FROM hourly_observations"), [{"value": 3}])
+        self.assertEqual(self.db.query("SELECT qobs FROM lamah_discharge_hourly"), [{"qobs": 3}])
         self.assertEqual(self.db.query("SELECT count(*) AS n FROM stations"), [{"n": 2}])
 
     def test_discovery_never_lists_or_downloads_measurements(self):
@@ -44,7 +44,7 @@ class DiscoveryTests(unittest.TestCase):
         self.client.series.assert_not_called()
         self.client.download.assert_not_called()
         self.assertEqual(self.db.query("SELECT status FROM discovery_runs"), [{"status": "success"}])
-        self.assertFalse(self.db.query("SELECT * FROM hourly_series"))
+        self.assertFalse(self.db.query("SELECT * FROM lamah_discharge_hourly"))
 
     def test_failed_provider_keeps_its_memberships_and_selection(self):
         self.db.save_stations([station(), weather_station()])
@@ -60,11 +60,11 @@ class DiscoveryTests(unittest.TestCase):
     def test_unavailable_stations_are_hidden_without_purging_data_or_manual_links(self):
         self.db.save_stations([station()])
         self.db.execute("UPDATE river_stations SET manual=true")
-        self.db.execute("INSERT INTO hourly_series (id, station_id) VALUES ('q', '1')")
+        self.db.execute("INSERT INTO lamah_gauges VALUES (10, '1')")
         self.db.save_stations([], kinds=["water"], unavailable_ids=["1"])
         self.assertEqual(self.db.catchment_stations(), [])
         self.assertEqual(self.db.query("SELECT id FROM stations"), [{"id": "1"}])
-        self.assertEqual(self.db.query("SELECT id FROM hourly_series"), [{"id": "q"}])
+        self.assertEqual(self.db.query("SELECT gauge_id FROM lamah_gauges"), [{"gauge_id": 10}])
         self.assertEqual(len(self.db.query("SELECT * FROM river_stations")), 1)
 
     def test_provider_flags_do_not_hide_stations_and_reload_restores_availability(self):

@@ -87,7 +87,7 @@ def chart_window(database, river, target, model_file, start_date, end_date):
             ids = [row["series_id"] for row in reference]
             placeholders = ",".join("?" for _ in ids)
             extra = database.connection.execute(f"""
-                SELECT series_id, observed_at, value, fill_method
+                SELECT series_id, observed_at, value
                 FROM prepared_observations
                 WHERE river_id=? AND series_id IN ({placeholders})
                     AND observed_at BETWEEN ? AND ?

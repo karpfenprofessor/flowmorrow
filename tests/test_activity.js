@@ -47,8 +47,8 @@ function setup() {
             timers.clear();
             callbacks.forEach((callback) => callback());
         },
-        busy: (value) => {
-            indicator.dataset.busy = String(value);
+        busy: (value, kind = "busy") => {
+            indicator.dataset[kind] = String(value);
             observe();
         },
     };
@@ -91,13 +91,15 @@ test("fast requests never flash and failed requests release activity", async () 
 
 test("idle polling is ignored, but initial and mixed-trigger calls are tracked", async () => {
     const app = setup();
-    const poll = app.fetch(["sync-poll.n_intervals"]);
-    app.tick();
-    assert.equal(app.indicator.dataset.active, "false");
-    app.requests[0].resolve();
-    await poll;
+    for (const id of ["discovery-poll", "preparation-poll", "training-poll", "lamah-import-poll"]) {
+        const poll = app.fetch([`${id}.n_intervals`]);
+        app.tick();
+        assert.equal(app.indicator.dataset.active, "false");
+        app.requests.at(-1).resolve();
+        await poll;
+    }
 
-    for (const changed of [[], ["sync-poll.n_intervals", "river-selector.value"]]) {
+    for (const changed of [[], ["preparation-poll.n_intervals", "river-selector.value"]]) {
         const request = app.fetch(changed);
         app.tick();
         assert.equal(app.indicator.dataset.active, "true");
@@ -106,6 +108,25 @@ test("idle polling is ignored, but initial and mixed-trigger calls are tracked",
         app.tick();
         assert.equal(app.indicator.dataset.active, "false");
     }
+});
+
+test("preparation completion clears activity unless another worker is active", () => {
+    const app = setup();
+    app.busy(true, "preparing");
+    app.tick();
+    assert.equal(app.indicator.dataset.active, "true");
+    app.busy(false, "preparing");
+    app.tick();
+    assert.equal(app.indicator.dataset.active, "false");
+    app.busy(true, "preparing");
+    app.busy(true, "importing");
+    app.tick();
+    app.busy(false, "preparing");
+    app.tick();
+    assert.equal(app.indicator.dataset.active, "true");
+    app.busy(false, "importing");
+    app.tick();
+    assert.equal(app.indicator.dataset.active, "false");
 });
 
 test("background work keeps the indicator active across callback completion", async () => {

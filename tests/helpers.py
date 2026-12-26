@@ -20,6 +20,7 @@ def series(sid="1"):
 
 
 def seed_series(database, station_id, measurements):
+    legacy_sources(database)
     for measurement in measurements:
         database.execute("""
             INSERT INTO hourly_series (id, station_id, parameter, unit, time_basis)
@@ -57,14 +58,83 @@ def find(component, target):
 def model_component_app(database, discovery_manager=None):
     """Mount retained model components for isolated tests, not the shipped app."""
     from flowmorrow.app import create_app
-    from flowmorrow.app import preparation, training, evaluation
+    from flowmorrow.app import training, evaluation
 
     app = create_app(database, discovery_manager)
     tabs = find(app.layout, "model-tabs").children
-    for tab, module in zip(tabs, (preparation, training, evaluation)):
+    for tab, module in zip(tabs[1:], (training, evaluation)):
         tab.children = [module.layout()]
         module.register_callbacks(app, database)
     return app
+
+
+def legacy_sources(database):
+    """Explicit old-installation fixture; these tables are not created by the app."""
+    database.execute("""
+        CREATE TABLE IF NOT EXISTS hourly_series (
+            id VARCHAR PRIMARY KEY, station_id VARCHAR, parameter VARCHAR, unit VARCHAR,
+            last_success VARCHAR, time_basis VARCHAR DEFAULT 'unspecified wall-clock'
+        );
+        CREATE TABLE IF NOT EXISTS hourly_observations (
+            series_id VARCHAR, observed_at TIMESTAMP, value DOUBLE, original_value VARCHAR,
+            ckhs VARCHAR, qceq VARCHAR, qcol VARCHAR, quality_flag VARCHAR,
+            PRIMARY KEY (series_id, observed_at)
+        );
+    """)
+
+
+def legacy_preparation_columns(database):
+    """Recreate metadata removed by the lean snapshot migration."""
+    from flowmorrow.storage.hourly_migration import LEAN_MIGRATION
+
+    database.execute("""
+        ALTER TABLE prepared_measurements ADD COLUMN source_first_at TIMESTAMP;
+        ALTER TABLE prepared_measurements ADD COLUMN source_last_at TIMESTAMP;
+        ALTER TABLE prepared_measurements ADD COLUMN time_basis VARCHAR;
+        ALTER TABLE prepared_observations ADD COLUMN quality_flag VARCHAR;
+        ALTER TABLE prepared_observations ADD COLUMN source_value DOUBLE;
+        ALTER TABLE prepared_observations ADD COLUMN original_value VARCHAR;
+        ALTER TABLE prepared_observations ADD COLUMN fill_method VARCHAR;
+        ALTER TABLE prepared_observations ADD COLUMN donor_station_ids VARCHAR[];
+    """)
+    database.execute("DELETE FROM app_migrations WHERE id=?", [LEAN_MIGRATION])
+
+
+def lamah_preparation_fixture(database):
+    """Three connected checked gauges plus a disconnected gauge; no live IO."""
+    database.save_stations([station(str(i)) for i in range(1, 5)], "gail")
+    database.save_stations([station("1")], "isel")
+    database.execute("""
+        UPDATE stations SET lamah_id=CAST(id AS INTEGER) * 10,
+            lamah_upstream_station_ids=CASE id WHEN '1' THEN '["2"]'
+                WHEN '2' THEN '["3"]' ELSE '[]' END,
+            lamah_downstream_station_id=CASE id WHEN '2' THEN '1' WHEN '3' THEN '2' END;
+        INSERT INTO lamah_gauges VALUES (10, '1'), (20, '2'), (30, '3'), (40, '4');
+        INSERT INTO lamah_import_runs (id, river_id, status, finished_at)
+            VALUES ('import', 'gail', 'success', '2024-01-02');
+    """)
+    database.apply_selection(["1", "2", "3", "4"], "gail")
+    database.apply_selection(["1"], "isel")
+    for gauge in (10, 20, 30, 40):
+        for kind in ("discharge", "weather"):
+            database.execute("""
+                INSERT INTO lamah_import_files (run_id, gauge_id, kind, source_path, sha256)
+                VALUES ('import', ?, ?, ?, 'fixture-checksum')
+            """, [gauge, kind, f"{kind}/ID_{gauge}.csv"])
+        for hour in range(6):
+            if not (gauge == 10 and hour == 3) and not (gauge == 20 and hour in (0, 5)):
+                database.execute("""
+                    INSERT INTO lamah_discharge_hourly
+                        (gauge_id, observed_at, qobs, ckhs, qceq, qcol, import_run_id)
+                    VALUES (?, ?, ?, '1', '2', '3', 'import')
+                """, [gauge, f"2024-01-01 {hour:02}:00:00",
+                      None if gauge == 10 and hour == 2 else float(hour)])
+            database.execute("""
+                INSERT INTO lamah_b_weather_hourly
+                    (gauge_id, observed_at, prec, "2m_temp", swe, import_run_id)
+                VALUES (?, ?, ?, ?, ?, 'import')
+            """, [gauge, f"2024-01-01 {hour:02}:00:00", float(hour),
+                  None if hour == 1 else -2.0 + hour, None if hour == 3 else 25.0])
 
 
 def fixture_drainage(test):

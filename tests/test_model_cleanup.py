@@ -8,7 +8,7 @@ import warnings
 
 from flowmorrow.storage.database import Database
 from flowmorrow.storage.model_cleanup import MIGRATION, retire_models
-from helpers import station
+from helpers import station, legacy_sources
 from test_training import seed_snapshot
 
 
@@ -18,6 +18,7 @@ class ModelCleanupTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.db = Database(self.root)
+        legacy_sources(self.db)
         self.addCleanup(lambda: self.db.close())
         # Model retirement has not run on this simulated existing installation.
         self.db.execute("DELETE FROM app_migrations WHERE id=?", [MIGRATION])
@@ -100,6 +101,7 @@ class ModelCleanupTests(unittest.TestCase):
         self.assertTrue(any("will retry" in str(row.message) for row in caught))
         self.assertTrue(path.exists())
         future = self.write(f"models/gail/hourly/1/{'d' * 32}.lightgbm.txt")
+        legacy_sources(self.db)
         self.db.execute("INSERT INTO hourly_series (id) VALUES ('future')")
         self.reopen()
         self.assertFalse(path.exists())

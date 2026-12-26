@@ -1,50 +1,35 @@
-"""Opt-in browser coverage of the prepared chart, using only local fixture data."""
+"""Opt-in local browser regression for preparation, linked chart zoom and rivers."""
 
 import os
+from contextlib import contextmanager
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
 import plotly.graph_objects as go
 
-from helpers import model_component_app as create_app
+from flowmorrow.app import create_app
 from flowmorrow.storage.database import Database
 from flowmorrow.sync import DiscoveryManager
-from helpers import seed_series, series, station, weather_station
+from helpers import lamah_preparation_fixture
 
 
 @unittest.skipUnless(os.environ.get("FLOWMORROW_BROWSER_TESTS") == "1",
                      "Set FLOWMORROW_BROWSER_TESTS=1 and install the test extra")
 class PreparationBrowserTests(unittest.TestCase):
-    def test_multi_axis_chart_refresh_and_river_switch(self):
-        from playwright.sync_api import sync_playwright, expect
+    @contextmanager
+    def local_browser(self):
+        from playwright.sync_api import sync_playwright
         from werkzeug.serving import make_server
 
         with TemporaryDirectory() as directory:
             db = Database(directory)
-            self.addCleanup(db.close)
-            db.save_stations([station("1"), weather_station(1), weather_station(2)], "gail")
-            discharge = series("1")
-            level = {**discharge, "id": "level", "parameter": "water_level", "unit": "cm"}
-            seed_series(db, "1", [discharge, level])
-            for index in (1, 2):
-                seed_series(db, f"geosphere:{index}", [{
-                    **discharge, "id": f"rain-{index}", "station_id": f"geosphere:{index}",
-                    "parameter": "precipitation", "unit": "mm",
-                }])
-            db.apply_selection(["1", "geosphere:1", "geosphere:2"], "gail")
-            for sid, values in ((discharge["id"], (0, None, 5)), ("level", (10, 20, 30)),
-                                ("rain-1", (1, 2, 3)), ("rain-2", (4, 5, 6))):
-                for day, value in enumerate(values, 1):
-                    db.execute("INSERT INTO hourly_observations (series_id, observed_at, value) VALUES (?, ?, ?)",
-                               [sid, f"2024-01-{day:02}", value])
+            lamah_preparation_fixture(db)
             manager = DiscoveryManager(db)
             with (patch.object(manager, "start_discovery", return_value=None),
                   patch("flowmorrow.app.station_map", return_value=go.Figure())):
                 app = create_app(db, manager)
-                # Persist after startup: the viewer must not rely on its empty startup cache.
-                db.prepare_measurements([discharge["id"], "level", "rain-1", "rain-2"])
                 server = make_server("127.0.0.1", 0, app.server, threaded=True)
                 thread = Thread(target=server.serve_forever, daemon=True)
                 thread.start()
@@ -60,104 +45,201 @@ class PreparationBrowserTests(unittest.TestCase):
                         errors = []
                         page.on("pageerror", lambda error: errors.append(str(error)))
                         page.goto(f"http://127.0.0.1:{server.server_port}")
-                        expect(page.locator("#model-frequency-toggle")).to_have_count(0)
-                        page.get_by_text("Model", exact=True).click()
-                        expect(page.locator("#preparation-chart-coverage")).to_contain_text(
-                            "4 measurements", timeout=20000)
+                        yield db, app, page, errors
+                        browser.close()
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=10)
+                    db.close()
 
-                        def choose(side, label):
-                            field = page.locator(f"#preparation-chart-{side} input")
-                            field.fill(label)
-                            page.locator(".VirtualizedSelectOption").filter(has_text=label).click()
-                            field.press("Tab")
+    def select_target(self, page):
+        from playwright.sync_api import expect
 
-                        choose("right", "Station 1")
+        page.locator("#main-tabs .tab").filter(has_text="Model").click()
+        page.locator("#preparation-target input").fill("Station 1")
+        page.locator(".VirtualizedSelectOption").filter(has_text="Station 1").click()
+        expect(page.locator("#preparation-selection-summary")).to_contain_text("4 hours", timeout=20000)
+        expect(page.locator("#preparation-selection-summary")).not_to_contain_text("Common range")
+        page.wait_for_load_state("networkidle")
+
+    def test_slow_save_finishes_after_leaving_preparation(self):
+        from playwright.sync_api import expect
+
+        with self.local_browser() as (db, app, page, errors):
+            self.select_target(page)
+            entered, release = Event(), Event()
+            original = db.prepare_measurements
+
+            def slow_save(*args, **kwargs):
+                report = kwargs.pop("report")
+
+                def gated_report(step, status, message):
+                    report(step, status, message)
+                    if (step, status) == ("save", "running"):
+                        entered.set()
+                        if not release.wait(15):
+                            raise RuntimeError("Test did not release save")
+
+                return original(*args, report=gated_report, **kwargs)
+
+            with patch.object(db, "prepare_measurements", slow_save):
+                try:
+                    page.locator("#preparation-start").click()
+                    expect(page.locator("#preparation-run-status")).to_contain_text(
+                        "Replacing only this river", timeout=10000)
+                    self.assertTrue(entered.wait(5))
+                    expect(page.locator("#global-activity")).to_have_attribute("data-preparing", "true")
+                    expect(page.locator("#preparation-start")).to_be_disabled()
+                    expect(page.locator("#preparation-steps .prep-step--running")).to_contain_text(
+                        "Save preparation")
+                    page.locator("#model-tabs .tab").filter(has_text="Training").click()
+                    page.locator("#main-tabs .tab").filter(has_text="Historical Measurements").click()
+                    release.set()
+                    expect(page.locator("#global-activity")).to_have_attribute(
+                        "data-preparing", "false", timeout=10000)
+                    expect(page.locator("#global-activity")).to_have_attribute(
+                        "data-active", "false", timeout=10000)
+                    idle_polls = []
+                    page.on("request", lambda request: idle_polls.append(request.url)
+                            if "/_dash-update-component" in request.url and
+                            request.post_data_json.get("changedPropIds") ==
+                            ["preparation-poll.n_intervals"] else None)
+                    page.wait_for_timeout(1600)
+                    self.assertEqual(idle_polls, [])
+                    page.locator("#main-tabs .tab").filter(has_text="Model").click()
+                    page.locator("#model-tabs .tab").filter(has_text="Preparation").click()
+                    expect(page.locator("#preparation-run-status")).to_have_text("Preparation complete.")
+                    expect(page.locator("#preparation-steps .prep-step--running")).to_have_count(0)
+                    expect(page.locator("#preparation-steps .prep-step--completed")).to_have_count(3)
+                    self.assertFalse(app.flowmorrow_preparation.busy)
+                    self.assertEqual(errors, [])
+                finally:
+                    release.set()
+                    with app.flowmorrow_preparation.guard:
+                        pass
+
+    def test_failed_commit_stops_indicators_and_can_retry(self):
+        from playwright.sync_api import expect
+
+        with self.local_browser() as (db, app, page, errors):
+            self.select_target(page)
+            page.locator("#preparation-start").click()
+            expect(page.locator("#preparation-run-status")).to_have_text("Preparation complete.")
+            previous = db.prepared_summary()
+            original_prepare, original_transaction = db.prepare_measurements, db.transaction
+
+            @contextmanager
+            def failed_commit():
+                with original_transaction() as con:
+                    yield con
+                    raise RuntimeError("simulated commit failure")
+
+            def fail_prepare(*args, **kwargs):
+                with patch.object(db, "transaction", failed_commit):
+                    return original_prepare(*args, **kwargs)
+
+            with patch.object(db, "prepare_measurements", fail_prepare):
+                page.locator("#preparation-start").click()
+                expect(page.locator("#preparation-run-status")).to_have_text("simulated commit failure")
+                expect(page.locator("#preparation-steps .prep-step--running")).to_have_count(0)
+                expect(page.locator("#preparation-steps .prep-step--failed")).to_contain_text(
+                    "Save preparation")
+                expect(page.locator("#global-activity")).to_have_attribute("data-preparing", "false")
+                expect(page.locator("#global-activity")).to_have_attribute("data-active", "false")
+                expect(page.locator("#preparation-start")).to_be_enabled()
+                self.assertEqual(db.prepared_summary(), previous)
+            page.locator("#preparation-start").click()
+            expect(page.locator("#preparation-run-status")).to_have_text("Preparation complete.")
+            expect(page.locator("#preparation-steps .prep-step--completed")).to_have_count(3)
+            expect(page.locator("#global-activity")).to_have_attribute("data-preparing", "false")
+            expect(page.locator("#global-activity")).to_have_attribute("data-active", "false")
+            self.assertNotEqual(db.prepared_summary()["run_id"], previous["run_id"])
+            self.assertFalse(app.flowmorrow_preparation.busy)
+            self.assertEqual(errors, [])
+
+    def test_save_linked_chart_reset_and_river_switch(self):
+        from playwright.sync_api import sync_playwright, expect
+        from werkzeug.serving import make_server
+
+        with TemporaryDirectory() as directory:
+            db = Database(directory)
+            self.addCleanup(db.close)
+            lamah_preparation_fixture(db)
+            manager = DiscoveryManager(db)
+            with (patch.object(manager, "start_discovery", return_value=None),
+                  patch("flowmorrow.app.station_map", return_value=go.Figure())):
+                app = create_app(db, manager)
+                server = make_server("127.0.0.1", 0, app.server, threaded=True)
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with sync_playwright() as playwright:
+                        browser = playwright.chromium.launch(
+                            channel=os.environ.get("FLOWMORROW_BROWSER_CHANNEL", "chrome"),
+                            headless=True)
+                        page = browser.new_page(viewport={"width": 1500, "height": 1100})
+                        page.route("**/*", lambda route: route.continue_()
+                                   if route.request.url.startswith("http://127.0.0.1:")
+                                   else route.abort())
+                        errors = []
+                        page.on("pageerror", lambda error: errors.append(str(error)))
+                        page.goto(f"http://127.0.0.1:{server.server_port}")
+                        page.locator("#main-tabs .tab").filter(has_text="Model").click()
+                        field = page.locator("#preparation-target input")
+                        field.fill("Station 1")
+                        page.locator(".VirtualizedSelectOption").filter(
+                            has_text="Station 1").click()
+                        expect(page.locator("#preparation-selection-summary")).to_contain_text(
+                            "4 hours", timeout=20000)
+                        expect(page.locator("#preparation-coverage")).to_have_count(0)
+                        required = page.locator(
+                            '#preparation-basins tr[data-station="1"] td[data-variable="qobs"] input')
+                        expect(required).to_be_checked()
+                        expect(required).to_be_disabled()
+                        expect(page.locator("#preparation-basins")).not_to_contain_text("Required")
+                        expect(page.locator("#preparation-progress")).to_have_count(0)
+                        expect(page.locator("#preparation-run-status")).to_be_empty()
+                        checkbox = page.locator(
+                            '#preparation-basins tr[data-station="2"] td[data-variable="swe"] input')
+                        expect(checkbox).not_to_be_checked()
+                        checkbox.check()
+                        expect(page.locator(
+                            '#preparation-measurements td[data-dash-column="label"]')).to_have_count(6)
+                        checkbox.uncheck()
+                        expect(page.locator(
+                            '#preparation-measurements td[data-dash-column="label"]')).to_have_count(5)
+                        checkbox.check()
+                        expect(page.locator(
+                            '#preparation-measurements td[data-dash-column="label"]')).to_have_count(6)
+                        table_box = page.locator("#preparation-measurements").bounding_box()
+                        button_box = page.locator("#preparation-start").bounding_box()
+                        self.assertGreaterEqual(
+                            button_box["y"] - (table_box["y"] + table_box["height"]), 20)
+                        page.locator("#preparation-start").click()
+                        expect(page.locator("#preparation-result")).to_contain_text(
+                            "LamaH B", timeout=20000)
                         page.wait_for_function("""() => {
                             const graph = document.querySelector('#preparation-chart .js-plotly-plot');
-                            return graph?.data.length === 2 && graph.data.every(t => t.yaxis === 'y2');
+                            return graph?.data.length === 6 &&
+                                new Set(graph.data.map(t => t.yaxis)).size === 4 &&
+                                graph.data.some(t => t.y.includes(null));
                         }""")
-                        choose("left", "Weather 1")
-                        choose("left", "Weather 2")
-                        page.wait_for_function("""() => {
-                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
-                            return graph?.data.length === 4
-                                && graph.data.filter(t => t.yaxis === 'y').length === 2
-                                && graph.data.some(t => t.y.includes(null));
-                        }""")
-                        dates = page.locator("#preparation-chart-dates input")
-                        dates.nth(0).fill("2024-01-02")
-                        dates.nth(0).press("Tab")
-                        page.wait_for_function("""() => {
-                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
-                            return graph?.data.length === 4 && graph.data.every(t => t.x.length === 25);
-                        }""")
-                        page.locator("#preparation-chart-reset-dates").click()
-                        expect(dates.nth(0)).to_have_value("2024-01-01")
-                        expect(dates.nth(1)).to_have_value("2024-01-03")
-                        page.wait_for_function("""() => {
-                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
-                            return graph?.data.length === 4 && graph.data.every(t => t.x.length === 49);
-                        }""")
-                        # Reset must also clear interactive zoom when picker dates are unchanged.
                         page.evaluate("""async () => {
                             const graph = document.querySelector('#preparation-chart .js-plotly-plot');
                             await Plotly.relayout(graph, {
-                                'xaxis.range': ['2024-01-02', '2024-01-03'],
-                                'yaxis.range': [1.5, 2.5],
-                                'yaxis.autorange': false
+                                'xaxis.range': ['2024-01-01 02:00:00', '2024-01-01 03:00:00'],
+                                'xaxis.autorange': false
                             });
                         }""")
                         page.locator("#preparation-chart-reset-dates").click()
-                        page.wait_for_function("""() => {
-                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
-                            return graph?.layout.xaxis.range[0].startsWith('2024-01-01')
-                                && graph.layout.yaxis.autorange !== false
-                                && graph.data.length === 4;
-                        }""")
-                        picker_box = page.locator("#preparation-chart-dates").bounding_box()
-                        button_box = page.locator("#preparation-chart-reset-dates").bounding_box()
-                        self.assertGreaterEqual(
-                            button_box["x"] - (picker_box["x"] + picker_box["width"]), 12)
-                        # Re-enter the tab with persisted chart context, then reload the browser.
-                        page.get_by_text("Historical Measurements", exact=True).click()
-                        page.get_by_text("Model", exact=True).click()
-                        expect(page.locator("#preparation-chart-coverage")).to_contain_text(
-                            "4 measurements", timeout=20000)
-                        page.reload()
-                        page.get_by_text("Model", exact=True).click()
-                        expect(page.locator("#preparation-chart-coverage")).to_contain_text(
-                            "4 measurements", timeout=20000)
-                        choose("right", "Station 1")
-                        # Exercise the real preparation button and final polling refresh.
-                        table = page.locator("#preparation-measurements")
-                        table.locator("tr").filter(has_text="Water level").get_by_role(
-                            "checkbox").check()
-                        page.locator("#preparation-start").click()
-                        expect(page.locator("#preparation-chart-coverage")).to_contain_text(
-                            "1 measurements", timeout=20000)
-                        page.wait_for_function("""() => {
-                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
-                            return graph?.data.length === 1
-                                 && graph.data.every(t => t.name.includes('Water level'));
-                         }""")
-                        expect(page.locator("#preparation-result")).to_contain_text("Hourly")
-                        expect(page.locator("#preparation-run-status")).to_have_text(
-                            "Complete", timeout=20000)
-                        page.wait_for_function("""() => {
-                            const graph = document.querySelector('#preparation-chart .js-plotly-plot');
-                            return graph?.data.length === 1 && graph.data[0].x.length === 49
-                                && graph.data[0].y[1] === null
-                                && graph.data[0].hovertemplate.includes('%H:%M')
-                                && graph.layout.xaxis.title.text.includes('UTC');
-                        }""")
-                        self.assertEqual(db.prepared_summary()["row_count"], 49)
-                        expect(page.locator("#preparation-chart-coverage")).to_contain_text(
-                            "1 measurements")
+                        page.wait_for_function("""() => document.querySelector(
+                            '#preparation-chart .js-plotly-plot')?.layout.xaxis.autorange !== false""")
+                        self.assertEqual(db.prepared_summary()["row_count"], 24)
                         river = page.locator("#river-selector input")
                         river.fill("Isel")
                         river.press("Enter")
-                        expect(page.locator("#preparation-chart-coverage")).to_contain_text(
-                            "No prepared dataset", timeout=20000)
+                        expect(page.locator("#preparation-result")).to_contain_text(
+                            "No dataset yet", timeout=20000)
                         page.wait_for_function("""() => document.querySelector(
                             '#preparation-chart .js-plotly-plot')?.data.length === 0""")
                         self.assertEqual(errors, [])

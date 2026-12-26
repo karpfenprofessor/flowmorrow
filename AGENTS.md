@@ -44,7 +44,9 @@ update the README when commands or user-visible behavior change.
   targets, or repeat source-table deletion when retrying failed file cleanup.
 - **Hourly schema:** Drop retired Daily source/sync tables and Daily snapshots;
   prepared tables have no frequency column. Keep hourly run IDs, values and
-  provenance intact so existing models and replay remain compatible. Never
+  LamaH quality/import provenance intact. The separate lean-preparation migration
+  removes obsolete original-value/fill metadata and per-series source coverage/time basis
+  without an archive; do not recreate those fields. Never
   repeat the earlier source cleanup on installations that already ran it.
 - **Model retirement:** The separate one-time model cleanup removes only recognized
   app-generated artifacts within configured model directories. Preserve prepared
@@ -52,7 +54,8 @@ update the README when commands or user-visible behavior change.
   links/junctions or use manifest paths as deletion targets. No hand-curated
   production gauge ordering remains.
 - **Preparation:** Align hourly inputs over their inclusive common valid range.
-  Preserve discharge gaps and hourly weather fill provenance. Replace only the selected river's snapshot on success; a
+  Preserve discharge and weather gaps, LamaH quality fields and import provenance;
+  no gap filling is performed. Replace only the selected river's snapshot on success; a
   failed preparation must keep the previous snapshot and source measurements.
 - **Schema changes:** Support existing DuckDB installations as well as fresh
   databases. Check the migration path before changing tables or defaults.

@@ -192,15 +192,15 @@ class EvaluationTests(unittest.TestCase):
         self.db.execute("""
             INSERT INTO prepared_measurements
                 (river_id, series_id, station_id, station_name, parameter,
-                 unit, kind, valid_count, missing_count, time_basis)
+                 unit, kind, valid_count, missing_count)
             SELECT river_id, 'reference', '212670', 'Rattendorf',
-                parameter, unit, kind, valid_count, missing_count, time_basis
+                parameter, unit, kind, valid_count, missing_count
             FROM prepared_measurements WHERE series_id='target'
         """)
         self.db.execute("""
             INSERT INTO prepared_observations
-                (river_id, series_id, observed_at, value, fill_method)
-            SELECT river_id, 'reference', observed_at, value * 2, fill_method
+                (river_id, series_id, observed_at, value)
+            SELECT river_id, 'reference', observed_at, value * 2
             FROM prepared_observations WHERE series_id='target'
         """)
         manifest, inputs, observations, start, end = chart_window(

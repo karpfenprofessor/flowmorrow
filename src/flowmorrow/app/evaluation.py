@@ -107,8 +107,7 @@ def replay_chart(inputs, observations, start, end, scope, prediction=None):
         common = dict(x=grid, y=values.value.tolist(), name=name, uid=trace_uid(row["series_id"]))
         if row["parameter"] == "precipitation":
             figure.add_trace(go.Bar(**common, opacity=0.65,
-                                   customdata=values.fill_method.fillna("observed").tolist(),
-                                   hovertemplate="%{x}<br>%{y} mm<br>%{customdata}<extra>%{fullData.name}</extra>"),
+                                    hovertemplate="%{x}<br>%{y} mm<extra>%{fullData.name}</extra>"),
                              row=2, col=1)
         else:
             discharge = row["parameter"] == "discharge"

@@ -77,11 +77,15 @@ class CatchmentAreaTests(unittest.TestCase):
         selected = callback(self.app, "catchment-area-water-stations-table.data")([], "gail")[1]
         self.assertEqual(selected, ["gail:1", "gail:2"])
 
-    def test_coverage_uses_stored_hourly_values_without_api(self):
-        self.db.execute("INSERT INTO hourly_series (id, station_id, parameter, unit) "
-                        "VALUES ('q', '1', 'discharge', 'm³/s')")
-        self.db.execute("INSERT INTO hourly_observations (series_id, observed_at, value) VALUES "
-                        "('q', '2024-01-01 00:00:00', 1), ('q', '2024-01-01 02:00:00', 2)")
+    def test_coverage_uses_lamah_inventory_without_api(self):
+        self.db.execute("INSERT INTO lamah_gauges VALUES (10, '1')")
+        self.db.execute("INSERT INTO lamah_import_runs (id, river_id, status, finished_at) "
+                        "VALUES ('run', 'gail', 'success', '2024-01-01')")
+        self.db.execute("""
+            INSERT INTO lamah_import_files
+                (run_id, gauge_id, kind, valid_first_at, valid_last_at, valid_count)
+            VALUES ('run', 10, 'discharge', '2024-01-01', '2024-01-01 02:00:00', 2)
+        """)
         row = self.rows()[0]
         self.assertIn("3 expected", row["measurement_completeness"])
         self.assertIn("1 missing", row["measurement_completeness"])

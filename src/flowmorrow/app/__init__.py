@@ -5,7 +5,7 @@ from uuid import uuid4
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from flowmorrow import __version__
-from flowmorrow.app import catchment_area, chart_viewer, weather, lamah_import
+from flowmorrow.app import catchment_area, chart_viewer, weather, lamah_import, preparation
 from flowmorrow.lamah_import import LamaHImportManager
 from flowmorrow.app.views import station_map
 from flowmorrow.storage.database import Database
@@ -79,7 +79,7 @@ def create_app(database=None, discovery_manager=None) -> Dash:
             dcc.Tab(label="Model", value="model", children=[
                 dcc.Tabs(id="model-tabs", value="preparation", mobile_breakpoint=0,
                          parent_className="model-subtabs", children=[
-                    dcc.Tab(label="Preparation", value="preparation", children=[model_placeholder("Preparation")],
+                    dcc.Tab(label="Preparation", value="preparation", children=[preparation.layout()],
                             className="model-subtab", selected_className="model-subtab--selected"),
                     dcc.Tab(label="Training", value="training", children=[model_placeholder("Training")],
                             className="model-subtab", selected_className="model-subtab--selected"),
@@ -100,7 +100,10 @@ def create_app(database=None, discovery_manager=None) -> Dash:
         dcc.Store(id="pending-action"),
         dcc.Store(id="discovery-log-run"),
         dcc.Store(id="stations-data", data=[]),
-        dcc.Store(id="preparation-selection-context"),
+        # Background preparation must keep reporting after its tab is unmounted.
+        dcc.Store(id="preparation-request"),
+        dcc.Store(id="preparation-state"),
+        dcc.Interval(id="preparation-poll", interval=700, disabled=True),
         dcc.ConfirmDialog(id="data-confirm"),
         dcc.Interval(id="discovery-poll", interval=2000, n_intervals=0, disabled=True),
     ], className="app-shell")
@@ -185,4 +188,5 @@ def create_app(database=None, discovery_manager=None) -> Dash:
     chart_viewer.register_callbacks(app, database)
     weather.register_callbacks(app, database)
     lamah_import.register_callbacks(app, app.flowmorrow_lamah_import)
+    preparation.register_callbacks(app, database)
     return app

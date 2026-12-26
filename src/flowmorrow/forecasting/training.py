@@ -138,7 +138,7 @@ def read_snapshot(database, river, target, expected_run, *, start=None, end=None
         # pandas is only the transport into an isolated in-memory DuckDB connection.
         # All feature calculations below are SQL, not DataFrame transformations.
         observations = database.connection.execute(f"""
-            SELECT series_id, observed_at, value, fill_method
+            SELECT series_id, observed_at, value
             FROM prepared_observations
             WHERE river_id=? AND series_id IN ({placeholders}) {bounds}
         """, parameters).fetchdf()
@@ -166,14 +166,8 @@ def build_rows(observations, inputs, settings=None, *, cutoff=None):
         pivots = []
         params = []
         for i, row in enumerate(series):
-            pivots.extend([
-                f"max(value) FILTER (WHERE series_id=?) AS v{i}",
-                f"max(CASE WHEN fill_method='linear_interpolation' THEN NULL ELSE value END)"
-                f" FILTER (WHERE series_id=?) AS safe{i}",
-                f"max(CASE WHEN fill_method='zero_fallback' THEN 1 ELSE 0 END)"
-                f" FILTER (WHERE series_id=?) AS fallback{i}",
-            ])
-            params.extend([row["series_id"]] * 3)
+            pivots.append(f"max(value) FILTER (WHERE series_id=?) AS v{i}")
+            params.append(row["series_id"])
         con.execute(f"""
             CREATE TABLE wide AS
             SELECT c.observed_at, {', '.join(pivots)}
@@ -200,14 +194,12 @@ def build_rows(observations, inputs, settings=None, *, cutoff=None):
             elif row["parameter"] == "precipitation":
                 for window in (6, 24, 72):
                     frame = f"OVER (ORDER BY observed_at ROWS BETWEEN {window - 1} PRECEDING AND CURRENT ROW)"
-                    clean = f"CASE WHEN fallback{i}=0 THEN v{i} END"
-                    feature(f"CASE WHEN count({clean}) {frame}={window}"
-                            f" THEN sum({clean}) {frame} END", f"{prefix}_rain_past_{window}h")
-                    feature(f"sum(fallback{i}) {frame}", f"{prefix}_rain_fallback_past_{window}h")
+                    feature(f"CASE WHEN count(v{i}) {frame}={window}"
+                            f" THEN sum(v{i}) {frame} END", f"{prefix}_rain_past_{window}h")
             else:
-                feature(f"safe{i}", f"{prefix}_temperature_now")
+                feature(f"v{i}", f"{prefix}_temperature_now")
                 for window in (24, 72):
-                    feature(f"avg(safe{i}) OVER (ORDER BY observed_at ROWS BETWEEN "
+                    feature(f"avg(v{i}) OVER (ORDER BY observed_at ROWS BETWEEN "
                             f"{window - 1} PRECEDING AND CURRENT ROW)", f"{prefix}_temperature_past_{window}h")
         con.execute(f"""
             CREATE TABLE past AS
@@ -229,13 +221,10 @@ def build_rows(observations, inputs, settings=None, *, cutoff=None):
                     continue
                 frame = f"OVER (ORDER BY observed_at ROWS BETWEEN 1 FOLLOWING AND {lead} FOLLOWING)"
                 if row["parameter"] == "precipitation":
-                    clean = f"CASE WHEN fallback{i}=0 THEN v{i} END"
-                    future.extend([
-                        f"CASE WHEN count({clean}) {frame}={lead} THEN sum({clean}) {frame} END"
-                        f" AS s{i}_rain_to_lead",
-                        f"sum(fallback{i}) {frame} AS s{i}_rain_fallback_to_lead",
-                    ])
-                    names.extend([f"s{i}_rain_to_lead", f"s{i}_rain_fallback_to_lead"])
+                    future.append(
+                        f"CASE WHEN count(v{i}) {frame}={lead} THEN sum(v{i}) {frame} END"
+                        f" AS s{i}_rain_to_lead")
+                    names.append(f"s{i}_rain_to_lead")
                 else:
                     future.append(f"lead(v{i}, {lead}) OVER hours AS s{i}_temperature_at_lead")
                     names.append(f"s{i}_temperature_at_lead")

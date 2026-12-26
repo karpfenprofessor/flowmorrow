@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from flowmorrow.storage.database import Database
 from flowmorrow.storage.schema_diagram import read_schema
-from helpers import station, weather_station
+from helpers import station, weather_station, legacy_sources
 from test_training import seed_snapshot
 
 
@@ -24,6 +24,7 @@ class SchemaPruningTests(unittest.TestCase):
         self.db = Database(self.directory)
 
     def add_retired_schema(self):
+        legacy_sources(self.db)
         self.db.execute("""
             ALTER TABLE stations ADD COLUMN closed BOOLEAN DEFAULT false;
             ALTER TABLE stations ADD COLUMN status VARCHAR DEFAULT 'discovered';
@@ -40,7 +41,7 @@ class SchemaPruningTests(unittest.TestCase):
         self.assertFalse({"closed", "status", "discovered_at"} &
                          {column["name"] for column in schema["stations"]})
         self.assertFalse({"source_path", "metadata"} &
-                         {column["name"] for column in schema["hourly_series"]})
+                         {column["name"] for column in schema.get("hourly_series", [])})
 
     def snapshot(self):
         schema = read_schema(self.db.connection)
@@ -62,6 +63,7 @@ class SchemaPruningTests(unittest.TestCase):
         self.assertEqual(read_schema(self.db.connection), before)
 
     def test_upgrade_preserves_data_and_visibility_until_rediscovery(self):
+        legacy_sources(self.db)
         seed_snapshot(self.db, hours=3)
         for river in ("gail", "isel"):
             self.db.save_stations([station(), station("2"), station("3"), weather_station()], river)

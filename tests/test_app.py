@@ -1,6 +1,7 @@
 """Offline app layout and callback-graph contracts."""
 
 from tempfile import TemporaryDirectory
+import json
 import unittest
 from unittest.mock import patch
 
@@ -46,6 +47,12 @@ class AppLayoutTests(unittest.TestCase):
                     self.assertIsNotNone(find(self.app.layout, output.component_id),
                                          output.component_id)
             for dependency in entry["inputs"] + entry["state"]:
+                if dependency["id"].startswith("{"):
+                    self.assertEqual(json.loads(dependency["id"]), {
+                        "type": "preparation-series", "river": ["ALL"],
+                        "target": ["ALL"], "series": ["ALL"],
+                    })
+                    continue
                 self.assertIsNotNone(find(self.app.layout, dependency["id"]), dependency["id"])
 
     def test_model_has_no_frequency_switch_or_frequency_column(self):
@@ -55,15 +62,17 @@ class AppLayoutTests(unittest.TestCase):
         self.assertNotIn("frequency", [column["id"] for column in columns])
         self.assertFalse(any("historical-tabs.value" in key for key in self.app.callback_map))
 
-    def test_model_tabs_are_placeholders_without_workers_or_callbacks(self):
-        for name in ("preparation", "training", "evaluation"):
+    def test_only_preparation_is_active(self):
+        self.assertIsNotNone(find(self.app.layout, "preparation-start"))
+        self.assertTrue(hasattr(self.app, "flowmorrow_preparation"))
+        for name in ("training", "evaluation"):
             self.assertIsNotNone(find(self.app.layout, f"model-{name}-placeholder"))
             self.assertFalse(hasattr(self.app, f"flowmorrow_{name}"))
             self.assertFalse(any(
                 dependency["id"].startswith(name + "-")
                 for entry in self.app.callback_map.values()
                 for dependency in entry["inputs"] + entry["state"]))
-        for retired in ("preparation-start", "training-start", "evaluation-chart"):
+        for retired in ("training-start", "evaluation-chart"):
             self.assertIsNone(find(self.app.layout, retired))
 
     def test_idle_and_busy_discovery_polling(self):

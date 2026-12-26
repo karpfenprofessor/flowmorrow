@@ -12,7 +12,7 @@ import duckdb
 from flowmorrow.storage.database import Database
 from flowmorrow.storage.legacy_cleanup import MIGRATION, SOURCE_TABLES, retire_measurements
 from flowmorrow.storage.hourly_migration import RETIRED_TABLES
-from helpers import station, weather_station
+from helpers import station, weather_station, legacy_sources
 from test_training import seed_snapshot
 
 
@@ -22,6 +22,7 @@ class LegacyCleanupTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
         self.db = Database(directory.name)
+        legacy_sources(self.db)
         self.addCleanup(lambda: self.db.close())
 
     def legacy_fixture(self):
@@ -103,7 +104,7 @@ class LegacyCleanupTests(unittest.TestCase):
         before = {t: snapshot(t, legacy=True) for t in tables}
         self.reopen()
         for table in SOURCE_TABLES:
-            if table in RETIRED_TABLES:
+            if table in (*RETIRED_TABLES, "hourly_series", "hourly_observations"):
                 self.assertEqual(self.db.query("SELECT table_name FROM information_schema.tables "
                                               "WHERE table_name=?", [table]), [])
             else:
@@ -123,6 +124,7 @@ class LegacyCleanupTests(unittest.TestCase):
     def test_migration_is_one_time_and_does_not_remove_later_data_or_files(self):
         self.legacy_fixture()
         self.reopen()
+        legacy_sources(self.db)
         self.db.execute("INSERT INTO hourly_series (id, station_id) VALUES ('future', '1')")
         path = self.directory / "hourly/extracted/1-discharge-hourly.csv"
         path.write_text("future importer")
@@ -143,6 +145,7 @@ class LegacyCleanupTests(unittest.TestCase):
         self.assertTrue(any("will retry" in str(w.message) for w in caught))
         self.assertTrue(blocked.exists())
         self.assertFalse(self.db.query("SELECT completed FROM app_migrations WHERE id=?", [MIGRATION])[0]["completed"])
+        legacy_sources(self.db)
         self.db.execute("INSERT INTO hourly_series (id, station_id) VALUES ('future', '1')")
         self.reopen()
         self.assertFalse(blocked.exists())

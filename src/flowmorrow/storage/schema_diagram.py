@@ -41,13 +41,13 @@ SECTIONS = (
         "Catalogue, river membership and one station selection per river. River configuration "
         "is defined in rivers.py, not duplicated in the database. The existing "
         "hourly_station_selections table stores Catchment Area selections for Model and Forecast. "
-         "Legacy hourly source tables remain for snapshot compatibility; Daily sources and "
-         "retired measurement sync tables have been dropped. Loading LamaH B basins stores "
+          "Empty legacy hourly source tables, Daily sources and retired measurement sync tables "
+          "are removed; unexpected nonempty legacy source tables are preserved on upgrades. "
+          "Loading LamaH B basins stores "
          "the source gauge ID and hierarchy on stations. Direct drainage links use internal "
          "station IDs: upstream IDs are a JSON list, downstream is nullable. Unknown neighbours "
          "are not replaced with more distant gauges; the complete source topology stays in local files.",
-        ("river_stations", "hourly_station_selections", "stations",
-         "hourly_series", "hourly_observations"),
+         ("river_stations", "hourly_station_selections", "stations"),
     ),
     Section(
         "LamaH B source measurements",
@@ -76,10 +76,15 @@ SECTIONS = (
     ),
     Section(
         "Prepared data and forecasts",
-        "One published hourly snapshot per river, with timestamped values, and per-river forecasts. Snapshot station and "
-        "series columns are retained copies, not links to the live catalogue. Hourly weather fills "
-        "record their method and donor station IDs while preserving original values and quality fields.",
-        ("prepared_datasets", "prepared_measurements", "prepared_observations",
+         "One published hourly snapshot per river, with a target gauge, selected discharge and "
+         "incremental B basin precipitation, temperature and SWE on a continuous UTC grid. "
+         "No gap filling or timestamp shifting. Snapshot station/series metadata and source-file "
+         "checksums are retained copies, not links to the live catalogue. Values retain import "
+          "run provenance and discharge quality fields. A one-time migration removes retired "
+          "original-value/fill metadata and per-series source coverage/time-basis columns without "
+          "archiving them. Existing snapshot values and run IDs remain intact. One shared time "
+          "basis is stored on the dataset. Forecasts are river-scoped.",
+         ("lamah_import_runs", "prepared_datasets", "prepared_measurements", "prepared_observations",
          "weather_forecast_runs", "weather_forecast_hours"),
     ),
 )
@@ -96,13 +101,13 @@ RELATIONSHIPS = (
     Relationship("lamah_gauges", ("gauge_id",), "lamah_b_weather_hourly", ("gauge_id",)),
     Relationship("stations", ("id",), "river_stations", ("station_id",)),
     Relationship("stations", ("id",), "hourly_station_selections", ("station_id",)),
-    Relationship("stations", ("id",), "hourly_series", ("station_id",)),
     Relationship("stations", ("id",), "stations", ("lamah_downstream_station_id",), optional=True),
-    Relationship("hourly_series", ("id",), "hourly_observations", ("series_id",)),
     Relationship("discovery_runs", ("id",), "discovery_events", ("run_id",)),
     Relationship("prepared_datasets", ("river_id",), "prepared_measurements", ("river_id",)),
     Relationship("prepared_measurements", ("river_id", "series_id"),
-                  "prepared_observations", ("river_id", "series_id")),
+                   "prepared_observations", ("river_id", "series_id")),
+    Relationship("lamah_import_runs", ("id",),
+                 "prepared_observations", ("import_run_id",), optional=True),
     Relationship("weather_forecast_runs", ("river_id",),
                  "weather_forecast_hours", ("river_id",)),
 )

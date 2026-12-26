@@ -38,8 +38,8 @@ def seed_snapshot(db, hours=720):
         db.execute("""
             INSERT INTO prepared_measurements
                 (river_id, series_id, station_id, station_name, parameter,
-                 unit, kind, valid_count, missing_count, time_basis)
-            VALUES ('gail', ?, ?, ?, ?, ?, ?, ?, 0, 'UTC')
+                 unit, kind, valid_count, missing_count)
+            VALUES ('gail', ?, ?, ?, ?, ?, ?, ?, 0)
         """, [sid, station, name, parameter, unit, kind, hours])
         db.execute("""
             INSERT INTO prepared_observations
@@ -172,18 +172,18 @@ class TrainingTests(unittest.TestCase):
         self.assertFalse(manager.busy)
         self.assertIsNone(saved_model(self.db, "gail", "212647"))
 
-    def test_feature_alignment_no_future_discharge_and_fill_semantics(self):
+    def test_feature_alignment_no_future_discharge_and_missing_weather(self):
         # A sampled cutoff is hour 77; change values just after it.
         self.db.execute("""
             UPDATE prepared_observations SET value=9999
             WHERE series_id IN ('target','upstream') AND observed_at='2024-01-04 06:00:00'
         """)  # hour 78
         self.db.execute("""
-            UPDATE prepared_observations SET value=0, fill_method='zero_fallback'
+            UPDATE prepared_observations SET value=NULL
             WHERE series_id='rain' AND observed_at='2024-01-04 06:00:00'
         """)
         self.db.execute("""
-            UPDATE prepared_observations SET value=555, fill_method='linear_interpolation'
+            UPDATE prepared_observations SET value=NULL
             WHERE series_id='temp' AND observed_at='2024-01-04 05:00:00'
         """)
         _, _, rows = self.data({"max_lead_hours": 3})
@@ -196,7 +196,7 @@ class TrainingTests(unittest.TestCase):
         self.assertLess(features["s1_q_lag_0h"], 100)
         self.assertTrue(np.isnan(features["s3_temperature_now"]))
         self.assertTrue(np.isnan(features["s2_rain_to_lead"]))
-        self.assertEqual(features["s2_rain_fallback_to_lead"], 1)
+        self.assertFalse(any("fallback" in name for name in rows["feature_columns"]))
         self.assertEqual(features["s2_rain_past_24h"], 24)
         self.assertEqual(features["s0_q_lag_71h"],
                          np.float32(10 + 6 * 0.01 + np.sin(6 / 10)))

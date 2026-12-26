@@ -17,6 +17,7 @@ from flowmorrow.storage.hourly_migration import (
 )
 from flowmorrow.storage.legacy_cleanup import MIGRATION as CLEANUP_MIGRATION
 from test_training import seed_snapshot
+from helpers import legacy_sources
 
 
 def frequency_schema(database):
@@ -46,6 +47,7 @@ class HourlySchemaMigrationTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
         self.db = Database(directory.name)
+        legacy_sources(self.db)
         self.addCleanup(lambda: self.db.close())
 
     def reopen(self):
@@ -59,9 +61,7 @@ class HourlySchemaMigrationTests(unittest.TestCase):
     def seed_old(self):
         seed_snapshot(self.db, hours=4)
         self.db.execute("""
-            UPDATE prepared_observations SET quality_flag='20', original_value='-999',
-                source_value=-999, ckhs='1', qceq='2', qcol='3',
-                fill_method='station_copy', donor_station_ids=['geosphere:2']
+            UPDATE prepared_observations SET ckhs='1', qceq='2', qcol='3'
             WHERE series_id='temp' AND observed_at='2024-01-01 01:00:00'
         """)
         before = self.snapshots()
@@ -103,7 +103,7 @@ class HourlySchemaMigrationTests(unittest.TestCase):
         self.db.execute("INSERT INTO hourly_series (id, station_id) VALUES ('old-q', '1')")
         self.reopen()
         self.assertEqual(self.snapshots(), before)
-        self.assertEqual(self.db.query("SELECT * FROM hourly_series"), [])
+        self.assertFalse(self.db._has_table("hourly_series"))
         self.assertEqual(self.db.query("SELECT completed FROM app_migrations WHERE id=?",
                                       [CLEANUP_MIGRATION]), [{"completed": True}])
 
@@ -127,12 +127,10 @@ class HourlySchemaMigrationTests(unittest.TestCase):
 
     def test_older_hourly_schema_without_fill_columns_keeps_readings(self):
         self.seed_old()
-        self.db.execute("ALTER TABLE prepared_observations DROP COLUMN fill_method")
-        self.db.execute("ALTER TABLE prepared_observations DROP COLUMN donor_station_ids")
         self.reopen()
         rows = self.db.query("SELECT * FROM prepared_observations")
         self.assertEqual(len(rows), 16)
-        self.assertTrue(all(r["fill_method"] is None and r["donor_station_ids"] is None for r in rows))
+        self.assertTrue(all("fill_method" not in r and "donor_station_ids" not in r for r in rows))
 
     def test_completed_schema_migration_does_not_repeat_destructive_steps(self):
         seed_snapshot(self.db, hours=4)

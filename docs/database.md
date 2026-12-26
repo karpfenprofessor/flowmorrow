@@ -8,7 +8,7 @@ repeat between sections so each diagram can be read on its own.
 
 ## Rivers and measurements
 
-Catalogue, river membership and one station selection per river. River configuration is defined in rivers.py, not duplicated in the database. The existing hourly_station_selections table stores Catchment Area selections for Model and Forecast. Legacy hourly source tables remain for snapshot compatibility; Daily sources and retired measurement sync tables have been dropped. Loading LamaH B basins stores the source gauge ID and hierarchy on stations. Direct drainage links use internal station IDs: upstream IDs are a JSON list, downstream is nullable. Unknown neighbours are not replaced with more distant gauges; the complete source topology stays in local files.
+Catalogue, river membership and one station selection per river. River configuration is defined in rivers.py, not duplicated in the database. The existing hourly_station_selections table stores Catchment Area selections for Model and Forecast. Empty legacy hourly source tables, Daily sources and retired measurement sync tables are removed; unexpected nonempty legacy source tables are preserved on upgrades. Loading LamaH B basins stores the source gauge ID and hierarchy on stations. Direct drainage links use internal station IDs: upstream IDs are a JSON list, downstream is nullable. Unknown neighbours are not replaced with more distant gauges; the complete source topology stays in local files.
 
 ```mermaid
 erDiagram
@@ -37,29 +37,9 @@ erDiagram
         VARCHAR lamah_upstream_station_ids
         VARCHAR lamah_downstream_station_id
     }
-    hourly_series {
-        VARCHAR id PK
-        VARCHAR station_id
-        VARCHAR parameter
-        VARCHAR unit
-        VARCHAR last_success
-        VARCHAR time_basis
-    }
-    hourly_observations {
-        VARCHAR series_id PK
-        TIMESTAMP observed_at PK
-        DOUBLE value
-        VARCHAR original_value
-        VARCHAR ckhs
-        VARCHAR qceq
-        VARCHAR qcol
-        VARCHAR quality_flag
-    }
     stations ||--o{ river_stations : "station_id"
     stations ||--o{ hourly_station_selections : "station_id"
-    stations ||--o{ hourly_series : "station_id"
     stations ||--o{ stations : "lamah_downstream_station_id (optional)"
-    hourly_series ||--o{ hourly_observations : "series_id"
 ```
 
 ## LamaH B source measurements
@@ -195,10 +175,21 @@ erDiagram
 
 ## Prepared data and forecasts
 
-One published hourly snapshot per river, with timestamped values, and per-river forecasts. Snapshot station and series columns are retained copies, not links to the live catalogue. Hourly weather fills record their method and donor station IDs while preserving original values and quality fields.
+One published hourly snapshot per river, with a target gauge, selected discharge and incremental B basin precipitation, temperature and SWE on a continuous UTC grid. No gap filling or timestamp shifting. Snapshot station/series metadata and source-file checksums are retained copies, not links to the live catalogue. Values retain import run provenance and discharge quality fields. A one-time migration removes retired original-value/fill metadata and per-series source coverage/time-basis columns without archiving them. Existing snapshot values and run IDs remain intact. One shared time basis is stored on the dataset. Forecasts are river-scoped.
 
 ```mermaid
 erDiagram
+    lamah_import_runs {
+        VARCHAR id PK
+        VARCHAR river_id
+        VARCHAR started_at
+        VARCHAR finished_at
+        VARCHAR status
+        VARCHAR log
+        VARCHAR dataset
+        VARCHAR time_basis
+        VARCHAR interval_definition
+    }
     prepared_datasets {
         VARCHAR river_id PK
         VARCHAR run_id
@@ -210,6 +201,8 @@ erDiagram
         BIGINT row_count
         BIGINT missing_count
         VARCHAR time_basis
+        VARCHAR target_station_id
+        VARCHAR source_type
     }
     prepared_measurements {
         VARCHAR river_id PK
@@ -219,25 +212,21 @@ erDiagram
         VARCHAR parameter
         VARCHAR unit
         VARCHAR kind
-        TIMESTAMP source_first_at
-        TIMESTAMP source_last_at
         BIGINT valid_count
         BIGINT missing_count
-        VARCHAR time_basis
+        INTEGER source_gauge_id
+        VARCHAR role
+        VARCHAR source_files
     }
     prepared_observations {
         VARCHAR river_id PK
         VARCHAR series_id PK
         TIMESTAMP observed_at PK
         DOUBLE value
-        VARCHAR quality_flag
-        DOUBLE source_value
-        VARCHAR original_value
         VARCHAR ckhs
         VARCHAR qceq
         VARCHAR qcol
-        VARCHAR fill_method
-        VARCHAR[] donor_station_ids
+        VARCHAR import_run_id
     }
     weather_forecast_runs {
         VARCHAR river_id PK
@@ -253,5 +242,6 @@ erDiagram
     }
     prepared_datasets ||--o{ prepared_measurements : "river_id"
     prepared_measurements ||--o{ prepared_observations : "river_id, series_id"
+    lamah_import_runs ||--o{ prepared_observations : "import_run_id (optional)"
     weather_forecast_runs ||--o{ weather_forecast_hours : "river_id"
 ```

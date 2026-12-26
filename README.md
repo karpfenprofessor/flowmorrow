@@ -181,20 +181,18 @@ Reruns do not append duplicate hours. Shared gauges have one set of source rows
 across rivers. Original CSVs, unrelated gauges, selections, forecasts and existing
 prepared snapshots are unchanged. Station tables show imported discharge and
 aggregate B weather coverage; a weather row is complete only if all 15 variables
-are present. Preparation and training remain inactive pending their separate
-adaptation to basin inputs; importing does not train a model.
+are present. Preparation computes coverage separately for its selected weather
+variables; importing does not prepare a dataset or train a model.
 
-## Model workflows (unfinished)
+## Model workflows
 
-**Model → Preparation**, **Training** and **Evaluation** are currently inactive
-placeholders pending LamaH integration. Their existing layouts, UI components and
-supporting helpers remain in the codebase for reuse, but the app does not mount
-their controls, register their callbacks or start model workers.
+**Model → Preparation** prepares imported LamaH B inputs. **Training** and
+**Evaluation** remain inactive placeholders; their reusable components and helpers
+are retained but their controls, callbacks and workers are not mounted.
 
 The manually curated gauge ordering has been removed. Catchment discovery,
 geographic boundary filtering, station selections and weather forecasts are
-unchanged. Local LamaH polygon conversion and B measurement imports are implemented;
-model preparation and training integration with these inputs is not yet available.
+unchanged. Preparation follows stored LamaH links rather than a curated gauge list.
 
 On the next startup, a separate one-time migration removes Flowmorrow-generated
 saved model manifests, UUID-named LightGBM artifacts and temporary manifests from
@@ -205,53 +203,68 @@ deletions are retried without repeating source-measurement cleanup.
 Saved prepared snapshots, source measurements added after the earlier cleanup,
 station selections, boundaries and forecasts are preserved.
 
-### Retained component reference (not currently available in the app)
+### Prepare and chart hourly LamaH B data
 
-The following describes the dormant components for future adaptation, not active
-user workflows. References to drainage configuration below describe the former
-implementation; no production gauge mapping is currently supplied. Saved models
-from that implementation are retired by the migration above.
+Open **Model → Preparation** after importing LamaH B measurements.
 
-### Prepare and chart hourly data (dormant)
+1. **Choose inputs.** Choose a checked Catchment Area gauge with valid imported
+   discharge as the target. Its discharge is required; its incremental basin
+   precipitation (`prec`), 2 m temperature (`2m_temp`) and snow water equivalent
+   (`swe`) start included when available. Immediate upstream discharge starts
+   included; farther upstream gauges are offered where known LamaH links connect
+   them. Toggle series with one-click checkboxes in the basin/variable matrix;
+   upstream weather is independent of discharge. Target discharge is checked and
+   locked as required; unavailable series show a dash instead of a checkbox.
+   Only checked gauges are offered; known paths can pass through unchecked gauges.
+   Missing topology is reported, unknown neighbours are not bypassed, and the
+   offered basins need not cover the complete target catchment. Target-only
+   preparation works without topology. Disconnected and downstream gauges are
+   not offered. Unavailable series cannot be selected.
+2. **Review trim and gaps.** The suggested range runs from the latest first valid
+   hour to the earliest last valid hour of the selected series, inclusive.
+   Coverage uses only the selected variables, not all 15 imported weather columns.
+   Optional inclusive UTC date boundaries trim further, clipped to shared valid
+    hours. The preview shows the selected range, valid/missing hours, longest
+   gaps and complete hours in a compact per-series table.
+   Complete hours are not a count of usable training examples; that requires
+   lookback and horizon settings in the future Training integration.
+3. **Save preparation.** One worker validates again, aligns a continuous hourly UTC
+   grid and atomically replaces only this river's snapshot on success. A failure
+   preserves the old snapshot. No interpolation, weather donors, precipitation
+   zero filling, basin averaging, discharge summing or timestamp shifting is
+   performed. Absent hours and NULL values remain gaps. Values keep source units:
+   discharge in m³/s, precipitation and SWE in mm, and temperature in °C
+   (LamaH-CE Appendix A2). The hourly intervals remain `[timestamp, timestamp + 1 hour)`.
 
-Open **Model → Preparation**. All Model pages now operate on hourly data only;
-there is no Daily/Hourly toggle or frequency column.
+The snapshot records the target, selected gauges/variables, source-file paths and
+checksums, per-value import run IDs and discharge quality fields. Shared source
+measurements, other rivers, selections and original CSVs remain unchanged. A
+running job keeps its original river even if you switch views.
+Progress reporting stays active outside the Preparation tab and stops after
+success or failure, independently of saved-chart refreshes. The Save step is
+completed only after the snapshot transaction commits; failed saves retain the
+previous snapshot and can be retried.
 
-**After the one-time cleanup there are no source measurements to prepare.**
-Existing saved results and charts remain available. No replacement importer is
-provided in this release. When sources are available, input filtering uses the
-current river's Catchment Area selection. Table filters do not uncheck hidden
-inputs; switching rivers clears the input selection.
+Saved charts initially show the last 31 calendar days, with separate unit-safe
+panels for discharge, precipitation, temperature and SWE and a shared time axis.
+Choose saved series and dates or zoom; **Reset filter** restores the full saved
+range and resets zoom. Source reimports and changed station selections do not
+change the saved snapshot. Older hourly snapshots are labelled **Legacy snapshot**
+and their saved values remain readable until replaced by a successful preparation.
+Obsolete original-value/fill metadata is removed by the lean-schema migration
+below; it is not archived in a compatibility table. The dataset records one
+shared time basis, rather than duplicating it per series.
 
-**Start preparation** aligns inputs from the latest first valid hour through the
-earliest last valid hour, inclusive. Inputs must overlap and use the same time
-basis. Discharge gaps remain missing.
+Weather is historical basin reanalysis, not a forecast available at issue time.
+Lagged features, chronological train/validation/test splits and evaluation remain
+outside Preparation.
 
-Hourly weather gaps (including non-finite readings) first use the same
-measurement and unit at the same hour from other
-selected weather stations: copy one available station, or take an equal-weight
-average across available stations. Only original, finite readings are donors;
-filled values never propagate. If no donor is available, temperature gaps of
-up to **12 consecutive hours** are linearly interpolated between original
-observed endpoints. Finally, any remaining missing hourly precipitation is set
-to **0**, marked `zero_fallback` (an assumption, not an observed dry hour).
-Longer and unbounded temperature gaps remain missing; rainfall is never linearly
-interpolated. Prepared rows retain `fill_method` and `donor_station_ids`
-alongside the original source values and quality fields. Progress shows
-**Validate inputs → Trim & align → Fill gaps → Save preparation**, with donor,
-temperature interpolation, precipitation-zero and remaining-missing counts.
+### Retained training/evaluation reference (not currently available in the app)
 
-A successful run replaces only this river's saved hourly dataset. A failed run leaves the previous
-dataset intact. Source measurements are unchanged; original values and available
-quality fields are retained. A running job keeps its original river
-even if you switch views. Only one preparation runs at a time.
-
-In the prepared chart, select weather stations for the left axis and water
-stations for the right. Filter by date or zoom into the plot; **Reset filter**
-restores the full saved range. Date filters include every hour of the final day.
-Hourly charts initially show the last 31 calendar days and label the saved time
-basis, with hours in hover text. The snapshot survives restarts and later
-source-data revisions until you prepare again.
+The following describes dormant components for future adaptation, not active
+workflows. References to drainage configuration describe the former implementation;
+no production curated gauge mapping is supplied. Saved models from that
+implementation are retired by the migration above.
 
 ### Train an hourly discharge model (dormant)
 
@@ -283,9 +296,9 @@ weather, and the lead hour (1–60); calendar date and clock hour are not model
 inputs. Historical cutoffs are sampled every seven hours so all clock hours
 are represented without expanding every historical hour into 60 rows. Missing
 labels and cutoffs without target discharge are omitted. Missing discharge
-inputs remain missing. Past temperature interpolation is conservatively
-excluded to avoid using observations after the cutoff. Fallback precipitation
-zeros are counted separately and excluded from rainfall totals.
+inputs remain missing. The retained helpers consume saved values directly and
+no longer implement legacy fill-method filtering or fallback-rain features.
+Training and Evaluation remain inactive pending their LamaH rework.
 
 The oldest 80% of the prepared time range supplies training examples whose
 target times are before the split. Holdout cutoffs start at the split, preventing
@@ -364,8 +377,12 @@ or inactive. Startup removes the retired `stations.closed`, `stations.status`,
 `stations.discovered_at`, `hourly_series.source_path` and `hourly_series.metadata`
 columns and the unused `rivers` table from existing databases. Stations excluded
 by the retired flag remain catalogue-unavailable until successful rediscovery.
-The legacy hourly source tables remain for snapshot compatibility; LamaH imports
-use separate typed tables described above. Prepared tables
+Empty legacy `hourly_series` and `hourly_observations` tables are removed on startup
+and no longer created on fresh installations. Unexpected nonempty legacy source
+tables are retained; the earlier destructive source cleanup is never repeated
+on installations where it already ran. Saved snapshots contain independent
+copies and do not need those source tables. LamaH imports use the typed tables
+described above. Prepared tables
 have no frequency column and store one snapshot per river.
 
 ### One-time destructive upgrades
@@ -395,9 +412,22 @@ file directories. Any pending file deletions from the earlier cleanup still retr
 Both upgrades also support installations that skipped the previous release.
 
 The separate model-retirement migration now removes recognized saved model
-artifacts as described under **Model workflows (unfinished)**.
+artifacts as described under **Model workflows**.
 
-**Preserved:** Hourly prepared snapshots (including run IDs, copied source values and fill provenance),
+The separate one-time lean-preparation migration drops these obsolete columns:
+
+- `prepared_observations`: `quality_flag`, `source_value`, `original_value`,
+  `fill_method`, `donor_station_ids`.
+- `prepared_measurements`: `source_first_at`, `source_last_at`, `time_basis`.
+
+**Their contents, including historical fill provenance, are discarded without an
+archive.** Back up the database before upgrading if you need that metadata.
+Fresh installations do not create these columns, and the older hourly migration
+does not recreate them. Removing these fields does not undo fills already
+present in an older snapshot; reprepare from LamaH inputs for an unfilled dataset.
+
+**Preserved:** Hourly prepared snapshots (including run IDs, timestamps, saved
+values, LamaH discharge quality fields and import/file provenance),
 station metadata and discovery logs,
 Catchment Area selections, cached boundaries, saved forecasts and unrelated files.
 The cleanup does not follow symlinks/junctions or delete files at arbitrary paths
