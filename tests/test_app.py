@@ -62,17 +62,19 @@ class AppLayoutTests(unittest.TestCase):
         self.assertNotIn("frequency", [column["id"] for column in columns])
         self.assertFalse(any("historical-tabs.value" in key for key in self.app.callback_map))
 
-    def test_only_preparation_is_active(self):
+    def test_preparation_and_training_are_active_evaluation_remains_dormant(self):
         self.assertIsNotNone(find(self.app.layout, "preparation-start"))
         self.assertTrue(hasattr(self.app, "flowmorrow_preparation"))
-        for name in ("training", "evaluation"):
+        self.assertIsNotNone(find(self.app.layout, "training-start"))
+        self.assertTrue(hasattr(self.app, "flowmorrow_training"))
+        for name in ("evaluation",):
             self.assertIsNotNone(find(self.app.layout, f"model-{name}-placeholder"))
             self.assertFalse(hasattr(self.app, f"flowmorrow_{name}"))
             self.assertFalse(any(
                 dependency["id"].startswith(name + "-")
                 for entry in self.app.callback_map.values()
                 for dependency in entry["inputs"] + entry["state"]))
-        for retired in ("training-start", "evaluation-chart"):
+        for retired in ("evaluation-chart",):
             self.assertIsNone(find(self.app.layout, retired))
 
     def test_idle_and_busy_discovery_polling(self):

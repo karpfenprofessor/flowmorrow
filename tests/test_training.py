@@ -147,7 +147,7 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(len(inputs["weather"]), 2)
         headwater = resolve_inputs(self.summary, "gail", "212613")
         self.assertEqual(headwater["upstream"], [])
-        self.assertIn("No drainage", input_preview(None, "isel", None)[1])
+        self.assertIn("No saved hourly preparation", input_preview(None, "isel", None)[1])
 
     def test_missing_ambiguous_weather_and_timezone_validation(self):
         self.db.execute("UPDATE prepared_measurements SET valid_count=0 WHERE series_id='upstream'")
@@ -371,9 +371,10 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(len(options), 2)
         self.assertFalse(disabled)
         render = self.callback(app, "training-start.disabled")
+        poll = self.callback(app, "training-poll.disabled")
         rendered = render(context, "212647", "gail", None, 0, 0)
         self.assertFalse(rendered[0])
-        self.assertTrue(rendered[-2])
+        self.assertTrue(poll(None, 0)[0])
         start = self.callback(app, "training-request.data")
         with patch.object(app.flowmorrow_training, "start", return_value="run") as worker:
             request, error = start(1, "gail", "212647", context)
@@ -387,8 +388,8 @@ class TrainingTests(unittest.TestCase):
         try:
             other = render(None, None, "isel", None, 0, 0)
             self.assertTrue(other[0])
-            self.assertFalse(other[-2])
-            self.assertEqual(other[-1], "true")
+            self.assertFalse(poll(None, 0)[0])
+            self.assertEqual(poll(None, 0)[1], "true")
         finally:
             app.flowmorrow_training.guard.release()
         self.db.execute("UPDATE prepared_datasets SET run_id='new'")

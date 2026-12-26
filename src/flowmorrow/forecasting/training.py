@@ -15,6 +15,7 @@ from lightgbm import Booster, LGBMRegressor, __version__ as lightgbm_version
 
 from flowmorrow.drainage import get_drainage, upstream_gauges
 from flowmorrow.rivers import get_river
+from flowmorrow.storage.legacy_cleanup import _safe_directory
 
 
 STEPS = (
@@ -31,6 +32,11 @@ MODEL_PARAMETERS = {"n_estimators": 150, "num_leaves": 15, "learning_rate": 0.05
 
 
 def target_options(summary, river):
+    if summary and summary.get("source_type") == "lamah_b":
+        return [{"label": row["station_name"], "value": row["station_id"]}
+                for row in summary["measurements"]
+                if row["station_id"] == summary["target_station_id"]
+                and row["parameter"] == "qobs" and row["valid_count"] > 0]
     mapped = get_drainage(river)
     stations = {row["station_id"]: row["station_name"]
                 for row in (summary or {}).get("measurements", [])
@@ -42,6 +48,11 @@ def target_options(summary, river):
 
 def selectable_measurements(summary, river, target):
     """Prepared predictors supported by the feature builder for this target."""
+    if summary and summary.get("source_type") == "lamah_b":
+        return sorted([row for row in summary["measurements"]
+                       if row.get("role") == "predictor" and row["valid_count"] > 0
+                       and row["parameter"] in ("qobs", "prec", "2m_temp", "swe")],
+                      key=lambda row: row["series_id"])
     upstream = upstream_gauges(river, target)
     return sorted([
         row for row in (summary or {}).get("measurements", [])
@@ -68,6 +79,28 @@ def configuration_label(manifest):
 
 def resolve_inputs(summary, river, target, selected_series=None):
     """Use only the published snapshot, never current catalogue selections."""
+    if summary and summary.get("source_type") == "lamah_b":
+        if summary["time_basis"] != "UTC":
+            raise ValueError("Training requires a UTC snapshot.")
+        if target != summary["target_station_id"]:
+            raise ValueError("Use the target saved in Preparation.")
+        targets = [row for row in summary["measurements"]
+                   if row.get("role") == "target" and row["station_id"] == target
+                   and row["parameter"] == "qobs" and row["valid_count"] > 0]
+        if len(targets) != 1:
+            raise ValueError("Prepare exactly one valid target discharge series.")
+        available = selectable_measurements(summary, river, target)
+        ids = {row["series_id"] for row in available}
+        selected = ids if selected_series is None else set(selected_series)
+        if selected - ids:
+            raise ValueError("Selected measurements are no longer available. Refresh the selection.")
+        predictors = [row for row in available if row["series_id"] in selected]
+        units = {"qobs": "m³/s", "prec": "mm", "2m_temp": "°C", "swe": "mm"}
+        if any(row["unit"] != units[row["parameter"]] for row in [*targets, *predictors]):
+            raise ValueError("Prepared inputs have unexpected units.")
+        return {"target": targets[0],
+                "upstream": [row for row in predictors if row["parameter"] == "qobs"],
+                "weather": [row for row in predictors if row["kind"] == "weather"]}
     upstream = upstream_gauges(river, target)
     if not summary:
         raise ValueError("Prepare an hourly dataset first.")
@@ -153,10 +186,22 @@ def build_rows(observations, inputs, settings=None, *, cutoff=None):
     if history < 72 or not 1 <= horizon <= 60 or stride < 1:
         raise ValueError("Invalid history, forecast horizon or cutoff stride.")
     series = [inputs["target"], *inputs["upstream"], *inputs["weather"]]
+    lamah = inputs["target"]["parameter"] == "qobs"
+    parameters = {"qobs": "discharge", "prec": "precipitation",
+                  "2m_temp": "air_temperature", "swe": "swe"}
+    series = [{**row, "parameter": parameters.get(row["parameter"], row["parameter"])}
+              for row in series]
     if observations.empty:
         raise ValueError("The prepared snapshot has no usable hourly observations.")
     with duckdb.connect(":memory:") as con:
-        con.register("snapshot", observations)
+        con.register("raw_snapshot", observations)
+        # LamaH values describe [timestamp, timestamp + 1h). Issue a forecast
+        # only after that interval ends; source/saved timestamps stay unchanged.
+        shift = " + INTERVAL '1 hour'" if lamah else ""
+        con.execute(f"""
+            CREATE TABLE snapshot AS SELECT series_id, observed_at{shift} AS observed_at,
+                CASE WHEN isfinite(value) THEN value END AS value FROM raw_snapshot
+        """)
         con.execute("""
             CREATE TABLE calendar AS
             SELECT stamp AS observed_at FROM generate_series(
@@ -186,7 +231,7 @@ def build_rows(observations, inputs, settings=None, *, cutoff=None):
 
         for i, row in enumerate(series):
             prefix = f"s{i}"
-            upstream = row in inputs["upstream"]
+            upstream = row["series_id"] in {r["series_id"] for r in inputs["upstream"]}
             if row["parameter"] == "discharge":
                 for lag in (0, 1, 3, 6, 12, 24, 48, 71):
                     feature(f"lag(v{i}, {lag}) OVER hours", f"{prefix}_q_lag_{lag}h", upstream)
@@ -196,11 +241,16 @@ def build_rows(observations, inputs, settings=None, *, cutoff=None):
                     frame = f"OVER (ORDER BY observed_at ROWS BETWEEN {window - 1} PRECEDING AND CURRENT ROW)"
                     feature(f"CASE WHEN count(v{i}) {frame}={window}"
                             f" THEN sum(v{i}) {frame} END", f"{prefix}_rain_past_{window}h")
+            elif row["parameter"] == "swe":
+                feature(f"v{i}", f"{prefix}_swe_now")
+                feature(f"v{i} - lag(v{i}, 24) OVER hours", f"{prefix}_swe_change_24h")
             else:
                 feature(f"v{i}", f"{prefix}_temperature_now")
                 for window in (24, 72):
-                    feature(f"avg(v{i}) OVER (ORDER BY observed_at ROWS BETWEEN "
-                            f"{window - 1} PRECEDING AND CURRENT ROW)", f"{prefix}_temperature_past_{window}h")
+                    frame = (f"OVER (ORDER BY observed_at ROWS BETWEEN "
+                             f"{window - 1} PRECEDING AND CURRENT ROW)")
+                    feature(f"CASE WHEN count(v{i}) {frame}={window} THEN avg(v{i}) {frame} END",
+                            f"{prefix}_temperature_past_{window}h")
         con.execute(f"""
             CREATE TABLE past AS
             SELECT observed_at, v0 AS discharge_now, {', '.join(past)}
@@ -217,7 +267,7 @@ def build_rows(observations, inputs, settings=None, *, cutoff=None):
             future = [f"lead(v0, {lead}) OVER hours AS target"]
             names = []
             for i, row in enumerate(series):
-                if row["kind"] != "weather":
+                if row["kind"] != "weather" or row["parameter"] == "swe":
                     continue
                 frame = f"OVER (ORDER BY observed_at ROWS BETWEEN 1 FOLLOWING AND {lead} FOLLOWING)"
                 if row["parameter"] == "precipitation":
@@ -257,6 +307,7 @@ def build_rows(observations, inputs, settings=None, *, cutoff=None):
         result = {name: np.concatenate([values(block, name) for block in blocks])
                   for name in ("cutoff_time", "target_time", "target", "discharge_now")}
         result.update(x=x, feature_columns=columns, upstream_features=upstream_features)
+        result["future_features"] = future_names
         return result
 
 
@@ -264,26 +315,45 @@ def _mae(actual, predicted):
     return float(np.mean(np.abs(actual - predicted)))
 
 
-def fit_model(rows, summary, settings=None, report=None):
+def row_counts(rows, summary, settings=None):
+    """Count lead rows and distinct issue times; never call rows independent events."""
     settings = {**SETTINGS, **(settings or {})}
-    report = report or (lambda message: None)
     first = datetime.fromisoformat(summary["first_day"])
     last = datetime.fromisoformat(summary["last_day"])
     split = first + (last - first) * settings["train_fraction"]
+    train = rows["target_time"] < np.datetime64(split)
+    test = rows["cutoff_time"] >= np.datetime64(split)
+    return {
+        "split_at": split.isoformat(), "train_rows": int(train.sum()), "test_rows": int(test.sum()),
+        "train_cutoffs": len(np.unique(rows["cutoff_time"][train])),
+        "test_cutoffs": len(np.unique(rows["cutoff_time"][test])),
+        "sufficient": bool(train.sum() >= settings["min_train_rows"]
+                           and test.sum() >= settings["min_test_rows"]),
+    }
+
+
+def fit_model(rows, summary, settings=None, report=None, *, history_only=False):
+    settings = {**SETTINGS, **(settings or {})}
+    report = report or (lambda message: None)
+    counts = row_counts(rows, summary, settings)
+    split = datetime.fromisoformat(counts["split_at"])
     train = rows["target_time"] < np.datetime64(split)
     test = rows["cutoff_time"] >= np.datetime64(split)
     if train.sum() < settings["min_train_rows"] or test.sum() < settings["min_test_rows"]:
         raise ValueError("Not enough usable history for chronological training and evaluation "
                          f"({train.sum():,} training rows, {test.sum():,} holdout rows). "
                          "Prepare a longer hourly history.")
-    x, y = rows["x"], rows["target"]
+    keep = [i for i, name in enumerate(rows["feature_columns"])
+            if not history_only or name not in rows.get("future_features", [])]
+    columns = [rows["feature_columns"][i] for i in keep]
+    x, y = rows["x"][:, keep], rows["target"]
     model = LGBMRegressor(**MODEL_PARAMETERS)
-    model.fit(x[train], y[train], feature_name=rows["feature_columns"])
+    model.fit(x[train], y[train], feature_name=columns)
     predicted = model.booster_.predict(x[test])
     baseline = rows["discharge_now"][test]
     leads = x[test, 0].astype(int)
     metrics = {
-        "split_at": split.isoformat(), "train_rows": int(train.sum()), "test_rows": int(test.sum()),
+        **counts,
         "mae": _mae(y[test], predicted), "persistence_mae": _mae(y[test], baseline),
         "by_lead": {str(lead): {"mae": _mae(y[test][leads == lead], predicted[leads == lead]),
                                 "persistence_mae": _mae(y[test][leads == lead], baseline[leads == lead])}
@@ -295,8 +365,9 @@ def fit_model(rows, summary, settings=None, report=None):
     times = np.unique(rows["target_time"][test][high])
     event_count = (1 + int(np.sum(np.diff(times) > np.timedelta64(60, "h")))) if len(times) else 0
     metrics["upstream_comparison"] = {"status": "insufficient_events", "event_count": event_count}
-    if rows["upstream_features"] and event_count >= 3:
-        keep = [i for i, name in enumerate(rows["feature_columns"])
+    if (summary.get("source_type") != "lamah_b"
+            and rows["upstream_features"] and event_count >= 3):
+        keep = [i for i, name in enumerate(columns)
                 if name not in rows["upstream_features"]]
         without = LGBMRegressor(**MODEL_PARAMETERS)
         without.fit(x[train][:, keep], y[train])
@@ -307,25 +378,30 @@ def fit_model(rows, summary, settings=None, report=None):
         metrics["upstream_comparison"]["status"] = "no_upstream_gauges"
     report(f"Holdout MAE {metrics['mae']:.3f} m³/s; persistence {metrics['persistence_mae']:.3f} m³/s. "
            "Refitting on all usable rows.")
-    model.fit(x, y, feature_name=rows["feature_columns"])
+    model.fit(x, y, feature_name=columns)
     return model, metrics
 
 
 def model_directory(database, river, target):
     get_river(river)
-    # Target IDs are path components only after validating configured membership.
-    if target not in get_drainage(river):
-        raise ValueError("This target has no configured drainage mapping.")
-    return database.directory / "models" / river / "hourly" / target
+    if not isinstance(target, str) or not re.fullmatch(r"[0-9]+", target):
+        raise ValueError("Invalid target station ID.")
+    directory = _safe_directory(database.directory, ("models", river, "hourly", target))
+    if directory is None:
+        raise ValueError("Model directories must not traverse links or junctions.")
+    return directory
 
 
 def saved_models(database, river, target):
-    if not target or target not in get_drainage(river):
+    if not target or not re.fullmatch(r"[0-9]+", target):
         return []
     directory = model_directory(database, river, target)
     paths = [directory / "current.json", *sorted(directory.glob("config-*/current.json"))]
     models = {}
     for path in paths:
+        if (path.parent.is_symlink() or path.parent.is_junction()
+                or path.is_symlink() or path.is_junction()):
+            continue
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -343,24 +419,38 @@ def saved_model(database, river, target, config_id=None):
                  if config_id is None or model.get("configuration_id") == config_id), None)
 
 
-def load_model(database, river, target, config_id=None):
+def load_model(database, river, target, config_id=None, *, history_only=False):
     manifest = saved_model(database, river, target, config_id)
     if not manifest:
         raise ValueError("No saved model for this station.")
+    if history_only:
+        if "history_model_file" not in manifest:
+            raise ValueError("No history-only model for this selection.")
+        path = model_directory(database, river, target) / (
+            f"config-{manifest['configuration_id']}") / manifest["history_model_file"]
+        manifest = {**manifest, "model_path": str(path),
+                    "feature_columns": manifest["history_feature_columns"],
+                    "metrics": manifest["metrics"]["history_only"]}
     return Booster(model_file=manifest["model_path"]), manifest
 
 
-def publish_model(database, river, target, model, manifest, run_id):
+def publish_model(database, river, target, model, manifest, run_id, *, history_model=None):
     directory = model_directory(database, river, target)
     config_id = configuration_id(manifest["inputs"]) if "inputs" in manifest else None
     if config_id:
         directory = directory / f"config-{config_id}"
         manifest = {**manifest, "configuration_id": config_id}
+        if directory.is_symlink() or directory.is_junction():
+            raise ValueError("Model directories must not be links or junctions.")
     directory.mkdir(parents=True, exist_ok=True)
     filename = f"{run_id}.lightgbm.txt"
     temporary = directory / f"{run_id}.json.tmp"
     try:
         model.booster_.save_model(str(directory / filename))
+        if history_model is not None:
+            history_file = f"{run_id}.history.lightgbm.txt"
+            history_model.booster_.save_model(str(directory / history_file))
+            manifest = {**manifest, "history_model_file": history_file}
         # A manifest is the commit pointer: readers see either the previous
         # complete artifact or the new one, never a mismatched model/manifest pair.
         manifest = {**manifest, "model_file": filename}
@@ -373,9 +463,9 @@ def publish_model(database, river, target, model, manifest, run_id):
         for path in directory.iterdir():
             # Only UUID-named artifacts produced by our training worker belong
             # to this cleanup. Never recurse or remove unrelated user files.
-            if (path.name != filename
-                    and re.fullmatch(r"[0-9a-f]{32}\.lightgbm\.txt", path.name)
-                    and not path.is_symlink() and path.is_file()):
+            if (path.name not in (filename, manifest.get("history_model_file"))
+                    and re.fullmatch(r"[0-9a-f]{32}\.(?:history\.)?lightgbm\.txt", path.name)
+                    and not path.is_symlink() and not path.is_junction() and path.is_file()):
                 try:
                     path.unlink()
                 except OSError as exc:
@@ -406,7 +496,7 @@ class TrainingManager:
 
     def start(self, river, target, preparation_run, background=True,
               selected_series=None):
-        upstream_gauges(river, target)
+        model_directory(self.database, river, target)
         if not preparation_run:
             raise ValueError("Prepare an hourly dataset first.")
         if not self.guard.acquire(blocking=False):
@@ -456,12 +546,18 @@ class TrainingManager:
             self._report(key, "features", "completed", f"{len(rows['target']):,} usable rows.")
             self._report(key, "fit", "running", "Fitting LightGBM and checking the chronological holdout…")
             model, metrics = fit_model(rows, summary, report=lambda message:
-                                       self._report(key, "fit", "running", message))
+                                        self._report(key, "fit", "running", message))
+            history_model = None
+            if summary.get("source_type") == "lamah_b":
+                self._report(key, "fit", "running", "Training the history-only comparison on identical rows…")
+                history_model, history_metrics = fit_model(rows, summary, history_only=True)
+                metrics["history_only"] = history_metrics
             self._report(key, "fit", "completed",
                          f"Holdout MAE {metrics['mae']:.3f}; persistence {metrics['persistence_mae']:.3f} m³/s.")
             self._report(key, "save", "running", "Writing model and input manifest…")
             manifest = {
-                "format_version": 1, "feature_builder_version": 1,
+                "format_version": 2 if history_model is not None else 1,
+                "feature_builder_version": 2 if history_model is not None else 1,
                 "river": river, "frequency": "hourly", "target_station_id": target,
                 "trained_at": datetime.now(timezone.utc).isoformat(), "preparation_run_id": summary["run_id"],
                 "first_at": summary["first_day"], "last_at": summary["last_day"], "time_basis": "UTC",
@@ -470,12 +566,17 @@ class TrainingManager:
                 "series_order": [row["series_id"] for row in
                                  [inputs["target"], *inputs["upstream"], *inputs["weather"]]],
                 "lightgbm_version": lightgbm_version,
-                "weather_mode": "observed future weather; substitute forecasts at inference",
-                "missing_policy": "Missing discharge retained; interpolated past temperature excluded; "
-                                  "fallback precipitation excluded from totals and counted separately.",
+                "weather_mode": "Historical future reanalysis as forecast proxy; not live forecast accuracy",
+                "missing_policy": "Missing predictors retained as NaN; missing target/cutoff discharge excluded; no filling.",
+                "cutoff_time_basis": "End of last observed hourly interval" if history_model is not None
+                                     else "Legacy observation timestamp",
+                "future_feature_columns": rows["future_features"],
+                "history_feature_columns": [name for name in rows["feature_columns"]
+                                            if name not in rows["future_features"]],
                 "training_rows": len(rows["target"]),
             }
-            saved = publish_model(self.database, river, target, model, manifest, run_id)
+            saved = publish_model(self.database, river, target, model, manifest, run_id,
+                                  history_model=history_model)
             warning = " ".join(saved["cleanup_warnings"])
             self._report(key, "save", "completed",
                          f"Saved {saved['model_path']}" + (f". Cleanup warning: {warning}" if warning else ""))

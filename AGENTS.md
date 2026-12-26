@@ -21,7 +21,7 @@ Paths below are relative to `src/flowmorrow/`.
 | `storage/database.py`, `storage/legacy_cleanup.py`, `storage/hourly_migration.py`, `storage/model_cleanup.py` | DuckDB schema, migrations, scoped cleanup, queries and hourly prepared snapshots. |
 | `storage/schema_diagram.py` | Generate [docs/database.md](docs/database.md) and declare its app-level table relationships. |
 | `preparation.py` | Validate overlapping dates and manage background preparation. `app/preparation.py` is its UI. |
-| `forecasting/` | Dormant hourly model helpers retained for future LamaH integration. Model tabs currently show placeholders; keep their reusable UI components. |
+| `forecasting/`, `app/training.py` | Saved LamaH B snapshot training, paired weather-driven/history-only models and chronological metrics. Evaluation replay remains dormant; keep its reusable UI components. |
 
 Use the existing stack (uv, Dash, Plotly, DuckDB, pandas, httpx and Shapely).
 Follow the nearest existing workflow before adding a dependency or abstraction.

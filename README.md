@@ -186,9 +186,10 @@ variables; importing does not prepare a dataset or train a model.
 
 ## Model workflows
 
-**Model → Preparation** prepares imported LamaH B inputs. **Training** and
-**Evaluation** remain inactive placeholders; their reusable components and helpers
-are retained but their controls, callbacks and workers are not mounted.
+**Model → Preparation** prepares imported LamaH B inputs. **Model → Training**
+trains weather-driven and history-only hourly discharge models from that saved
+snapshot. **Evaluation** remains a placeholder; its reusable components and
+helpers are retained but its callbacks and worker are not mounted.
 
 The manually curated gauge ordering has been removed. Catchment discovery,
 geographic boundary filtering, station selections and weather forecasts are
@@ -227,7 +228,7 @@ Open **Model → Preparation** after importing LamaH B measurements.
     hours. The preview shows the selected range, valid/missing hours, longest
    gaps and complete hours in a compact per-series table.
    Complete hours are not a count of usable training examples; that requires
-   lookback and horizon settings in the future Training integration.
+   lookback and horizon settings in Training.
 3. **Save preparation.** One worker validates again, aligns a continuous hourly UTC
    grid and atomically replaces only this river's snapshot on success. A failure
    preserves the old snapshot. No interpolation, weather donors, precipitation
@@ -256,76 +257,80 @@ below; it is not archived in a compatibility table. The dataset records one
 shared time basis, rather than duplicating it per series.
 
 Weather is historical basin reanalysis, not a forecast available at issue time.
-Lagged features, chronological train/validation/test splits and evaluation remain
-outside Preparation.
+Lagged features, chronological splits and model evaluation remain outside Preparation.
 
-### Retained training/evaluation reference (not currently available in the app)
+### Train hourly discharge models
 
-The following describes dormant components for future adaptation, not active
-workflows. References to drainage configuration describe the former implementation;
-no production curated gauge mapping is supplied. Saved models from that
-implementation are retired by the migration above.
+Open **Model → Training** after saving a LamaH B preparation. The target is locked
+to the saved target; change it in Preparation and save again if needed. All saved
+optional predictors start checked: upstream discharge (`qobs`), basin precipitation
+(`prec`), 2 m temperature (`2m_temp`) and snow water equivalent (`swe`). You may
+uncheck any of them, including all predictors for target-discharge-only training.
+Gail and Isel use the same workflow without curated drainage mappings. Legacy
+snapshots must be replaced with a LamaH B preparation. Training never rereads
+source measurements, station selections or current topology.
 
-### Train an hourly discharge model (dormant)
+Click **Check training rows** to count usable cutoff/lead rows and distinct cutoffs
+for this selection. These are not counts of independent flood events. Then click
+**Train models** to fit:
 
-Open **Model → Training**. Choose a prepared
-water station and click **Train model**. The dropdown lists gauges with valid
-prepared discharge and a drainage mapping. Upstream gauges are resolved
-automatically, including indirect upstream gauges and tributaries; there is no
-second station picker. Training explains any missing upstream inputs. Isel is
-not mapped yet.
+- **Weather-driven:** recent discharge/weather history plus cumulative precipitation
+  from issue time through each lead and temperature at that lead. Historical future
+  basin reanalysis stands in for weather forecasts during training.
+- **History-only:** the same historical inputs without future weather features,
+  fitted and evaluated on exactly the same rows.
+- **Persistence** is a comparison, not a fitted model: carry the latest target
+  discharge forward.
 
-First prepare one discharge series in m³/s for the target. In Training, choose
-which additional prepared measurements to include: configured upstream discharge
-gauges, hourly precipitation (mm), and air temperature (°C). All available
-predictors start checked; target discharge is always required. Other inputs are
-optional, including training with target discharge alone. Inputs must have a
-confirmed UTC time basis. Training reads only the saved preparation, not the
-current Historical Measurements station selections. Daily training is not supported.
+One background job at a time builds features in DuckDB and fits LightGBM. Progress
+and the global activity indicator continue when switching tabs or rivers. Settings
+are fixed initially: 72 hours of history, leads 1–60, and cutoffs every seven hours.
+There are no calendar date or clock-hour features. LamaH values describe
+`[timestamp, timestamp + 1 hour)`; forecast issue times are the end of the last
+completed interval. Saved timestamps and source values are not changed. SWE uses
+its latest historical value and 24-hour change, never future SWE.
 
-Each target/input-series selection has its own saved model. Unchecking temperature
-and training again retains the model with temperature, so both can be evaluated.
-Retraining the same selection replaces only that selection's model on success.
-Checkbox order and preparation date do not create a new selection. For a useful
-comparison, train both selections from the same prepared snapshot and compare
-their held-out errors, not the final-refit replay.
+Missing labels and cutoffs without target discharge are omitted. Missing predictors
+remain missing for LightGBM; no gap filling or rain zero filling is performed.
+Weather rolling summaries require complete windows, otherwise they remain missing.
+LamaH discharge quality fields are preserved in the snapshot but do not filter rows.
 
-One background job at a time builds features in DuckDB and fits a LightGBM
-regressor. It uses 72 hours of recent discharge and weather, observed future
-weather, and the lead hour (1–60); calendar date and clock hour are not model
-inputs. Historical cutoffs are sampled every seven hours so all clock hours
-are represented without expanding every historical hour into 60 rows. Missing
-labels and cutoffs without target discharge are omitted. Missing discharge
-inputs remain missing. The retained helpers consume saved values directly and
-no longer implement legacy fill-method filtering or fallback-rain features.
-Training and Evaluation remain inactive pending their LamaH rework.
+The oldest 80% of the prepared time range supplies rows whose target times are
+strictly before the split; holdout cutoffs start at or after the split, preventing
+target overlap. At least 1,000 training rows and 200 holdout rows are required.
+Results show MAE (m³/s), overall and by lead, for both models and persistence.
+The weather-driven result is labelled **Holdout with historical weather in place
+of forecasts**: it is not live forecast accuracy or evidence of flood-warning
+reliability. No hyperparameter tuning uses this holdout.
 
-The oldest 80% of the prepared time range supplies training examples whose
-target times are before the split. Holdout cutoffs start at the split, preventing
-target overlap. The result shows mean absolute error (MAE, m³/s), overall and by
-lead, compared with carrying the cutoff discharge forward. At least 1,000
-training rows and 200 holdout rows are required. If at least three separate
-held-out high-flow events exist, the manifest also records a comparison without
-upstream inputs. These are exploratory checks with observed future weather, not
-weather forecast accuracy or proof of flood forecasting reliability.
-
-After evaluation the model is refitted on all usable rows and saved under
+Both models are then refitted on all usable rows and saved under
 `data/models/<river>/hourly/<station-id>/config-<selection-id>/`
-(or `FLOWMORROW_DATA_DIR`).
-`current.json` records its model filename, preparation run, input series,
-ordered features, settings and evaluation results. Successful publication
-atomically replaces that manifest; training or saving failures retain the previous
-model. After successful publication, older generated model files for that station
-are removed. Cleanup failures are reported in Training without deactivating the
-new model; a later successful retrain retries cleanup. Other selections, stations
-and unrelated files are untouched. The dormant saved-model helper is
-`flowmorrow.forecasting.training.load_model(database, river, station_id)`,
-which returns the most recently trained LightGBM Booster and its manifest.
-Pass an optional `config_id` to load a specific selection; `saved_models` lists
-the available manifests and their configuration IDs. Live discharge predictions
-from weather forecasts are a subsequent feature.
+(or `FLOWMORROW_DATA_DIR`). One atomic `current.json` publication commits the pair,
+their ordered features, settings, snapshot run ID, source-file provenance and
+holdout metrics. A training or saving failure retains the previous pair.
+Successful publication cleans up only older UUID-named artifacts for this selection;
+other selections, rivers and unrelated files remain untouched. Cleanup warnings
+do not deactivate a successfully published pair.
+
+Changing the input selection creates a separate pair; checkbox order and preparation
+date do not create a new configuration. Replacing preparation leaves saved metrics
+readable and marks them as belonging to an older snapshot; retrain before reuse.
+`flowmorrow.forecasting.training.load_model(database, river, station_id)` returns
+the weather-driven Booster and manifest. Pass `history_only=True` for the
+history-only Booster with its matching feature columns and metrics, or `config_id`
+for a specific input selection. `saved_models` lists saved selections.
+
+**Live prediction is not implemented here.** Before feeding GeoSphere forecasts to
+these models, point forecasts must be aligned with the historical incremental-basin
+inputs, units and hourly intervals. Historical SWE also needs a timely live source.
+Recent discharge/weather history must be available at issue time. Retaining actual
+forecast vintages and scoring predictions against them is a separate follow-up;
+the current weather sync still replaces its previous run.
 
 ### Evaluate a saved hourly model (dormant)
+
+The following describes retained reference components, not an active workflow.
+They have not yet been adapted to the new LamaH model pairs.
 
 Open **Model → Evaluation**. Choose a station, a saved
 input configuration in the **Model** dropdown, and an inclusive date range.

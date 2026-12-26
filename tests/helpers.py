@@ -64,7 +64,8 @@ def model_component_app(database, discovery_manager=None):
     tabs = find(app.layout, "model-tabs").children
     for tab, module in zip(tabs[1:], (training, evaluation)):
         tab.children = [module.layout()]
-        module.register_callbacks(app, database)
+        if module is evaluation:
+            module.register_callbacks(app, database)
     return app
 
 
@@ -147,3 +148,24 @@ def fixture_drainage(test):
     }, clear=True)
     context.start()
     test.addCleanup(context.stop)
+
+
+def lamah_training_fixture(database):
+    """A saved 719-hour LamaH B snapshot built through real preparation."""
+    lamah_preparation_fixture(database)
+    database.execute("""
+        INSERT INTO lamah_discharge_hourly
+            (gauge_id, observed_at, qobs, ckhs, qceq, qcol, import_run_id)
+        SELECT gauge, TIMESTAMP '2024-01-01' + h * INTERVAL '1 hour',
+            gauge + h * 0.01 + sin(h / 12.0), '1', '2', '3', 'import'
+        FROM unnest([10,20,30]) g(gauge) CROSS JOIN range(6,720) t(h);
+        INSERT INTO lamah_b_weather_hourly
+            (gauge_id, observed_at, prec, "2m_temp", swe, import_run_id)
+        SELECT gauge, TIMESTAMP '2024-01-01' + h * INTERVAL '1 hour',
+            1.0, 5 + sin(h / 24.0), 25 + sin(h / 48.0), 'import'
+        FROM unnest([10,20,30]) g(gauge) CROSS JOIN range(6,720) t(h);
+    """)
+    ids = ["lamah:10:qobs", "lamah:20:qobs", "lamah:10:prec",
+           "lamah:10:2m_temp", "lamah:10:swe"]
+    database.prepare_measurements(ids, "gail", target="1", run_id="snapshot")
+    return ids
